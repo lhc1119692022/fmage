@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createWorkflowService, workflowTools } from "./workflows.mjs";
 import { generationRetryPolicy, withGenerationRetry } from "./retry-policy.mjs";
 import { timeoutSeconds } from "./timeout-policy.mjs";
+import { SEEDREAM_TRANSPORTS, isSeedreamProvider, seedreamModelCapability } from "./seedream-models.mjs";
 
 const SERVER_NAME = "Fmage";
 const SERVER_VERSION = "0.1.0";
@@ -23,6 +24,7 @@ const TOOL_TASK_STATUS = "get_image_task_status";
 const TOOL_REGRESS = "regress_image";
 const TOOL_GENERATE_SVG = "generate_svg";
 const TOOL_GENERATE_GIF = "generate_gif";
+const TOOL_DECOMPOSE = "decompose_image";
 const BASE_INITIALIZE_INSTRUCTIONS =
   "For Fmage 工作流 or configured workflow requests, use fmage-workflow and workflow_image; the following generation prompt rules apply only to ordinary generation/edit entries. " +
   "Select the image skill before interpreting the request or inspecting attachments. Use fmage by default; " +
@@ -32,7 +34,8 @@ const BASE_INITIALIZE_INSTRUCTIONS =
   "Set prompt_mode to expand for fmage or direct for fmage-direct. This records the entry already selected, not a later prompt-processing step. " +
   "The selection is request-local; polling follows the submitted task without changing its mode. " +
   "Do not create a separate plan, preparation pass, trace/status preflight, or repeated rewrite. " +
-  "Use fmage-svg with generate_svg, or fmage-gif with generate_gif, only when the user explicitly invokes Fmage SVG or Fmage GIF for this request; never call those tools otherwise.";
+  "Use fmage-svg with generate_svg, or fmage-gif with generate_gif, only when the user explicitly invokes Fmage SVG or Fmage GIF for this request; never call those tools otherwise. " +
+  "For explicitly requested Fmage SD分层, use fmage-seedream-layers with decompose_image instead of ordinary generation or editing.";
 const MAX_EMBEDDED_IMAGE_BYTES = 20 * 1024 * 1024;
 const MAX_CHILD_OUTPUT_BYTES = 2 * 1024 * 1024;
 const HELPER_TIMEOUT_GRACE_SECONDS = 60;
@@ -118,6 +121,7 @@ const GPT_IMAGE_MARKUP_FAMILIES = ["gpt-image-2.5", "gpt-image-2.6"];
 const ASYNC_DEFAULT_RESPONSE_FORMAT = "url";
 
 const TRANSPORTS = {
+  ...Object.fromEntries(SEEDREAM_TRANSPORTS.map(name => [name, join(PLUGIN_ROOT, "scripts", "seedream_transport.py")])),
   [TRANSPORT_MIDJOURNEY]: join(PLUGIN_ROOT, "scripts", "midjourney_transport.py"),
   [TRANSPORT_OPENAI_IMAGES]: join(PLUGIN_ROOT, "scripts", "openai_images_transport.py"),
   [TRANSPORT_GEMINI_GENERATE_CONTENT]: join(
@@ -127,6 +131,7 @@ const TRANSPORTS = {
   ),
 };
 const EDIT_ARGUMENT_MAPPINGS = {
+  ...Object.fromEntries(SEEDREAM_TRANSPORTS.map(name => [name, { primaryImageIndex: "--primary-image-index" }])),
   [TRANSPORT_MIDJOURNEY]: { primaryImageIndex: "--primary-image-index" },
   [TRANSPORT_OPENAI_IMAGES]: { primaryImageIndex: "--primary-image-index" },
   [TRANSPORT_GEMINI_GENERATE_CONTENT]: { primaryImageIndex: "--primary-image-index" },
@@ -285,7 +290,7 @@ function transportFailureFields(error) {
   return Object.fromEntries(
     [
       "provider", "provider_transport", "provider_model",
-      "stage", "remote_task_id", "remote_status", "checkpoint",
+      "stage", "remote_task_id", "remote_status", "checkpoint", "recovery_id",
       "generation_resubmitted", "download_error",
     ]
       .filter((key) => error?.[key] !== undefined)
@@ -720,6 +725,10 @@ async function resolveProvider(requestedProvider, requireKey = true) {
   if (!baseUrl || !model) {
     throw new Error(`Provider "${providerName}" must define base_url and model in ${CONFIG_PATH}.`);
   }
+  if (SEEDREAM_TRANSPORTS.includes(transport)) {
+    seedreamModelCapability({ transport, model, raw });
+    asyncMode = transport !== "seedream-ark";
+  }
   let midjourney = null;
   if (transport === TRANSPORT_MIDJOURNEY) {
     midjourney = MIDJOURNEY_CONTRACT;
@@ -893,6 +902,22 @@ function commonArguments(args, promptFile, provider) {
   appendOption(argv, "--base-url", provider.baseUrl);
   appendOption(argv, "--model", provider.model);
   appendOption(argv, "--api-key-env", "FMAGE_ACTIVE_API_KEY");
+  if (isSeedreamProvider(provider)) {
+    appendOption(argv, "--transport", provider.transport);
+    appendOption(argv, "--model-family", provider.raw.model_family);
+    appendOption(argv, "--size", args.size);
+    appendOption(argv, "--aspect", args.aspect);
+    appendOption(argv, "--resolution", args.resolution);
+    appendOption(argv, "--output-format", args.output_format ?? "png");
+    appendOption(argv, "--response-format", args.response_format ?? provider.raw.response_format);
+    appendOption(argv, "--background", args.background ?? "opaque");
+    appendOption(argv, "--max-images", args.max_images);
+    appendFlag(argv, "--text-recognition", args.text_recognition);
+    appendOption(argv, "--output-dir", outputDir);
+    appendOption(argv, "--timeout", timeoutSeconds(args.timeout, provider.raw.timeout));
+    appendFlag(argv, "--dry-run", args.dry_run);
+    return argv;
+  }
   if (provider.transport === TRANSPORT_MIDJOURNEY) {
     appendOption(argv, "--output-dir", outputDir);
     appendOption(argv, "--timeout", timeoutSeconds(args.timeout, provider.raw.timeout));
@@ -1288,6 +1313,9 @@ function enforceResolutionPolicy(args = {}) {
 
 function enforceDeliveryPolicy(args = {}, provider = null) {
   if (provider?.transport === TRANSPORT_MIDJOURNEY) return args;
+  if (isSeedreamProvider(provider)) {
+    return enforceResolutionPolicy(enforceOutputCompressionPolicy(enforceOutputFormatPolicy(enforceQualityPolicy(args))));
+  }
   return inferResolutionFromPrompt(
     enforceResolutionPolicy(enforceOutputCompressionPolicy(enforceOutputFormatPolicy(enforceQualityPolicy(args)))),
   );
@@ -1662,6 +1690,26 @@ function enforceModelCapabilityPolicy(args = {}, provider) {
     );
   }
   enforceMarkupPolicy(args, provider);
+  if (isSeedreamProvider(provider)) {
+    const capability = seedreamModelCapability(provider);
+    const unsupported = ["quality", "moderation", "thinking_level", "output_compression"]
+      .filter(name => args[name] !== undefined && args[name] !== null && args[name] !== "auto");
+    if (unsupported.length) throw new Error("Seedream has no equivalent controls for: " + unsupported.join(", ") + ".");
+    if (outputFormat && !["png", "jpeg"].includes(outputFormat)) throw new Error("Seedream supports PNG or JPEG output only.");
+    if (args.max_images !== undefined && (!Number.isInteger(args.max_images) || args.max_images < 2 || args.max_images > 100 || !capability.text_recognition)) {
+      throw new Error("max_images requires Seedream 5.5 decomposition and an integer from 2 to 100.");
+    }
+    if (args.text_recognition !== undefined && (typeof args.text_recognition !== "boolean" || !capability.text_recognition)) {
+      throw new Error("text_recognition is available only for Seedream 5.5 decomposition.");
+    }
+    const background = args.background === "transparent" ? "transparent"
+      : args.background === "auto" ? "auto" : "opaque";
+    if (background === "transparent" && outputFormat === "jpeg") {
+      return { ...args, background, output_format: "png",
+        _model_capability_policy_warning: 'Mapped output_format="jpeg" to "png" because Seedream transparency requires PNG.' };
+    }
+    return { ...args, background };
+  }
   if (provider.transport === TRANSPORT_MIDJOURNEY) {
     // MJ flags belong only to the opaque prompt. Never infer pixel tiers or JSON controls.
     const result = { ...args };
@@ -1801,6 +1849,10 @@ function sanitizeRequest(request) {
     output_format: outputFormat,
     output_compression: request.output_compression,
     complexity: request.complexity,
+    watermark: request.watermark,
+    optimize_prompt_options: request.optimize_prompt_options,
+    layer_decomposition: request.layer_decomposition,
+    layer_decomposition_options: request.layer_decomposition_options,
     frame_count: request.frame_count,
     frame_duration_ms: request.frame_duration_ms,
     output_mime_type: request.output_mime_type,
@@ -2114,6 +2166,7 @@ async function updateImageManifest(result) {
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
     manifest.images = result.images;
     manifest.image_metadata = result.image_metadata;
+    if (Array.isArray(result.layers)) manifest.layers = result.layers;
     await writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
   } catch {
     // The output image paths remain authoritative even if manifest refresh fails.
@@ -2246,6 +2299,7 @@ async function publishResultImages(result, args, provider) {
   const timestamp = nonEmptyString(args.output_timestamp) || timestampForPath();
   const firstSequence = positiveInteger(args.output_sequence, 1);
   const publishedImages = [];
+  const publishedPaths = new Map();
   const cleanupDirectories = new Set();
 
   await mkdir(outputDir, { recursive: true });
@@ -2262,12 +2316,17 @@ async function publishResultImages(result, args, provider) {
     cleanupDirectories.add(dirname(resolvedSource));
     await moveFile(source, destination);
     publishedImages.push(destination);
+    publishedPaths.set(resolve(source), destination);
   }
 
   result.images = publishedImages;
   result.display_images = publishedImages.map(normalizeDisplayPath).filter(Boolean);
   result.output_dir = outputDir;
   result.cache_dir = cacheDir;
+  if (Array.isArray(result.layers)) {
+    result.layers = result.layers.map(layer => ({ ...layer,
+      ...(layer.path && publishedPaths.has(resolve(layer.path)) ? { path: publishedPaths.get(resolve(layer.path)) } : {}) }));
+  }
   const originalManifest = nonEmptyString(result.manifest);
 
   if (Array.isArray(result.image_metadata)) {
@@ -2291,7 +2350,7 @@ async function publishResultImages(result, args, provider) {
     }
   }
   // SVG/GIF results are not edit inputs and never replace latest.json.
-  const specialOutput = Boolean(args._special_output_tool) ||
+  const specialOutput = result.command === "decompose" || Boolean(args._special_output_tool) ||
     publishedImages.some((image) => SPECIAL_OUTPUT_FORMATS.includes(extname(image).slice(1).toLowerCase()));
   if (!specialOutput) {
     await writeGlobalLatestState(result);
@@ -2761,6 +2820,21 @@ async function runImageCommand(command, args) {
   return runSingleImageCommand(command, args, provider);
 }
 
+async function runDecompositionCommand(args) {
+  const provider = await resolveProvider(args.provider, !args.dry_run);
+  if (!isSeedreamProvider(provider)) throw new Error("decompose_image requires a Seedream provider.");
+  const images = imageInputPaths(args.images);
+  if (images.length !== 1) throw new Error("Seedream decomposition requires exactly one reference image.");
+  if (args.output_format && args.output_format !== "png") throw new Error("Seedream layers use PNG to preserve alpha.");
+  if (args.markup || args.use_latest || args.background !== undefined || args.aspect !== undefined) {
+    throw new Error("Decomposition accepts one original image, not markup, use_latest, background or aspect overrides.");
+  }
+  const request = enforceDeliveryPolicy({ ...args, images, output_format: "png",
+    prompt: nonEmptyString(args.prompt) || "",
+    prompt_mode: "direct" }, provider);
+  return runSingleImageCommand("decompose", request, provider);
+}
+
 async function runBatchImageCommand(command, args) {
   // One markup layer binds to one first image, so a batch cannot carry it.
   if (nonEmptyString(args.markup)) {
@@ -3052,18 +3126,21 @@ async function submitBatchJobs(command, args, jobs, legacyPrompt = null) {
 
 async function runSingleImageCommand(command, args, resolvedProvider = null) {
   args = imageEntryArguments(args);
-  if (!nonEmptyString(args.prompt)) throw new Error("The prompt argument must contain one complete image prompt.");
+  if (command !== "decompose" && !nonEmptyString(args.prompt)) throw new Error("The prompt argument must contain one complete image prompt.");
 
   const singleStartedAt = isoNow();
   const provider = resolvedProvider ?? (await resolveProvider(args.provider, !args.dry_run));
-  const prompt = provider.transport === TRANSPORT_MIDJOURNEY ? args.prompt : nonEmptyString(args.prompt);
+  if (command !== "decompose" && (args.max_images !== undefined || args.text_recognition !== undefined)) {
+    throw new Error("Layer controls are available only through decompose_image.");
+  }
+  const prompt = provider.transport === TRANSPORT_MIDJOURNEY ? args.prompt : nonEmptyString(args.prompt) ?? "";
   const tempDir = await mkdtemp(join(tmpdir(), "fmage-"));
   try {
     // The conversation hands over a normalized copy of each attachment; the
     // original the composer uploaded goes instead, before the annotation lookup
     // so a layer bound to the original's bytes matches exactly.
     let originalsRestored = [];
-    if (SIDEBAR_ENABLED && command === "edit" && provider.transport === TRANSPORT_OPENAI_IMAGES) {
+    if (SIDEBAR_ENABLED && command === "edit" && (provider.transport === TRANSPORT_OPENAI_IMAGES || isSeedreamProvider(provider))) {
       const restoredInputs = await restoreOriginalInputs(imageInputPaths(args.images), tempDir);
       if (restoredInputs.restored.length) {
         args = { ...args, images: restoredInputs.images };
@@ -3115,7 +3192,7 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
           ? asyncImageArguments(args, promptFile, provider)
           : commonArguments(args, promptFile, provider);
       const argv = [scriptPath, command, ...transportArguments];
-      if (command === "edit") {
+      if (command === "edit" || command === "decompose") {
         const images = imageInputPaths(args.images);
         if (args.use_latest) {
           images.push(...(await loadLatestImages(provider.config)));
@@ -3124,7 +3201,7 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
           const imagePath = nonEmptyString(image);
           if (imagePath) appendOption(argv, "--image", imagePath);
         }
-        appendEditArguments(argv, args, provider);
+        if (command === "edit") appendEditArguments(argv, args, provider);
         if (images.length === 0) {
           throw new Error("Editing requires at least one image path/URL or use_latest=true.");
         }
@@ -3150,7 +3227,7 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
           helperEnvironment,
           { timeoutSeconds: helperTimeoutSeconds },
         ),
-        { retries: retryPolicy.retries },
+        { retries: isSeedreamProvider(provider) ? 0 : retryPolicy.retries },
       );
       const enriched = await enrichResult(result, submittedPrompt, provider);
       enriched.timeout_seconds = timeoutSeconds(args.timeout, provider.raw.timeout);
@@ -3162,7 +3239,7 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
           `Provider request was retried ${attempts - 1} time(s) as a fresh request before succeeding.`,
         ];
       }
-      if (retryPolicy.enabled) {
+      if (retryPolicy.enabled && !isSeedreamProvider(provider)) {
         enriched.generation_retry = {
           enabled: true,
           retries: retryPolicy.retries,
@@ -3229,6 +3306,27 @@ async function recoverRemoteImageTask(args) {
     throw new Error("Remote result retrieval requires provider and the full remote_task_id, without task_id.");
   }
   const provider = await resolveProvider(args.provider, !args.dry_run);
+  if (isSeedreamProvider(provider)) {
+    const argv = [providerTransportScript(provider), "recover"];
+    appendOption(argv, "--remote-task-id", args.remote_task_id);
+    appendOption(argv, "--transport", provider.transport);
+    appendOption(argv, "--base-url", provider.baseUrl);
+    appendOption(argv, "--model", provider.model);
+    appendOption(argv, "--model-family", provider.raw.model_family);
+    appendOption(argv, "--api-key-env", "FMAGE_ACTIVE_API_KEY");
+    appendOption(argv, "--output-dir", transportOutputRoot(args, provider));
+    appendOption(argv, "--timeout", timeoutSeconds(args.timeout, provider.raw.timeout));
+    appendFlag(argv, "--dry-run", args.dry_run);
+    const result = await runProcess(pythonCommand(), argv, {
+      PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8",
+      ...(!args.dry_run ? { FMAGE_ACTIVE_API_KEY: provider.apiKey,
+        FMAGE_DIRECT_OUTPUT_DIR: finalOutputRoot(args, provider),
+        FMAGE_OUTPUT_TIMESTAMP: timestampForPath(), FMAGE_OUTPUT_SEQUENCE: "1" } : {}),
+    }, { timeoutSeconds: timeoutSeconds(args.timeout, provider.raw.timeout) });
+    const enriched = await enrichResult(result, result.request?.prompt ?? "", provider);
+    enriched.provider_model = result.model ?? provider.model;
+    return publishResultImages(enriched, args, provider);
+  }
   if (provider.transport === TRANSPORT_MIDJOURNEY) {
     const argv = [TRANSPORTS[TRANSPORT_MIDJOURNEY], "recover"];
     appendOption(argv, "--remote-task-id", args.remote_task_id);
@@ -3428,7 +3526,7 @@ function commonProperties(editing = false) {
     resolution: {
       type: "string",
       description:
-        "Explicit delivery tier, such as 512px, 1k, 2k, 3k, or 4k. Keep visual wording such as 8K超高分辨率 or 8K画质 in prompt; do not map it here. Set resolution_user_requested=true for this field. Banana models validate supported tiers. Midjourney has no resolution tiers; omit this field.",
+        "Explicit delivery tier, such as 512px, 1k, 1.5k, 2k, 3k, or 4k. Keep visual wording such as 8K超高分辨率 or 8K画质 in prompt; do not map it here. Set resolution_user_requested=true for this field. Banana models validate supported tiers. Seedream defaults to 2K and maps unsupported tiers downward to 1K/1.5K/2K; explicit pixel size wins. Midjourney has no resolution tiers; omit this field.",
     },
     resolution_user_requested: {
       type: "boolean",
@@ -3465,7 +3563,7 @@ function commonProperties(editing = false) {
       type: "string",
       enum: ["auto", "opaque", "transparent"],
       description:
-        "Map explicit transparent/no-background/cutout requests to transparent. Transparent defaults to PNG; JPEG is rejected before the provider call.",
+        "Map explicit transparent/no-background/cutout requests to transparent. Seedream sends the documented transparent-background setting and changes JPEG to PNG when necessary; provider-specific support is validated by the platform.",
     },
     output_format: {
       type: "string",
@@ -3489,7 +3587,7 @@ function commonProperties(editing = false) {
     response_format: {
       type: "string",
       enum: ["url", "b64_json"],
-      description: "Legacy image response format for non-GPT OpenAI Images providers that support it. GPT Image models always return b64_json and reject this field on generation and edits; omit it for GPT Image and Midjourney.",
+      description: "Response carrier, separate from output_format encoding. Seedream Ark supports url/b64_json; Seedream relays return URLs only and never receive their same-named encoding alias. GPT Image always returns b64_json; omit for GPT Image and Midjourney.",
     },
     output_dir: {
       type: "string",
@@ -3729,6 +3827,25 @@ function toolDefinitions() {
     },
     specialFormatToolDefinition("svg"),
     specialFormatToolDefinition("gif"),
+    {
+      name: TOOL_DECOMPOSE,
+      title: "Decompose Seedream Image into Layers",
+      description: "Explicit Fmage SD分层 only. Submit one original image once; return the base image, transparent PNG layers and positioning metadata. Use fmage-seedream-layers. Never resubmit to wait.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          ...Object.fromEntries(Object.entries(commonProperties()).filter(([key]) => [
+            "prompt", "provider", "size", "resolution", "resolution_user_requested", "output_dir",
+            "output_dir_user_requested", "timeout", "dry_run", "verbose", "include_provider_metadata", "embed_images",
+          ].includes(key))),
+          images: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 1 },
+          max_images: { type: "integer", minimum: 2, maximum: 100, description: "Seedream 5.5 only: maximum images including the base. Default 30. Pro has a fixed maximum of 17." },
+          text_recognition: { type: "boolean", description: "Seedream 5.5 only: request optional OCR metadata; presence is not guaranteed." },
+        },
+        required: ["images"], additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
     {
       name: TOOL_GENERATE_BATCH,
       title: "Generate Image Batch with Fmage",
@@ -4104,7 +4221,7 @@ async function providerStatus(requestedProvider) {
     api_key_configured: provider.apiKeyConfigured,
     api_key_source: provider.apiKeySource,
     available_providers: Object.keys(provider.config.providers),
-    generation_retry: { enabled: retry.enabled, retries: retry.retries },
+    generation_retry: { enabled: isSeedreamProvider(provider) ? false : retry.enabled, retries: isSeedreamProvider(provider) ? 0 : retry.retries },
     complexity: { setting: imageComplexitySetting(provider.config), applied: complexityForProvider(provider) },
     output_dir: finalOutputRoot({}, provider),
     cache_dir: transportOutputRoot({}, provider),
@@ -4122,7 +4239,13 @@ async function providerStatus(requestedProvider) {
           async_mode: provider.asyncMode,
         }
       : {}),
-    ...(provider.asyncMode ? { remote_async: { status_path: provider.midjourney ? "/v1/tasks/{task_id}" : "/images/tasks/{task_id}" } } : {}),
+    ...(provider.asyncMode ? { remote_async: { status_path: provider.midjourney || isSeedreamProvider(provider) ? "/v1/tasks/{task_id}" : "/images/tasks/{task_id}" } } : {}),
+    ...(isSeedreamProvider(provider) ? { seedream: { ...seedreamModelCapability(provider),
+      defaults: { resolution: "2K", output_format: "png", watermark: false, background: "opaque", prompt_optimization: "standard" },
+      transparent_background: seedreamModelCapability(provider).canonicalModel === "seedream-5.5" ? "text-or-image" : "single-alpha-reference-platform-validated",
+      response_carriers: provider.transport === "seedream-ark" ? ["url", "b64_json"] : ["url"],
+      reference_inputs: provider.transport === "seedream-seedrouter" ? "public_url_only" : "data_uri",
+      async_mode: provider.asyncMode } } : {}),
     ...(provider.midjourney ? { midjourney: { ...provider.midjourney, prompt_only_controls: true, native_dimensions: true } } : {}),
   };
   return status;
@@ -4194,6 +4317,16 @@ async function handleToolCall(id, params) {
   if (params?.name === TOOL_GENERATE_SVG || params?.name === TOOL_GENERATE_GIF) {
     const format = params.name === TOOL_GENERATE_SVG ? "svg" : "gif";
     const result = await runSpecialFormatCommand(format, params.arguments ?? {});
+    const responseResult = compactImageResultForResponse(result, params.arguments ?? {});
+    sendResult(id, {
+      content: await imageContent(responseResult, { embedImages: false, verbose: Boolean(params.arguments?.verbose) }),
+      structuredContent: responseResult,
+    });
+    return;
+  }
+
+  if (params?.name === TOOL_DECOMPOSE) {
+    const result = await runDecompositionCommand(params.arguments ?? {});
     const responseResult = compactImageResultForResponse(result, params.arguments ?? {});
     sendResult(id, {
       content: await imageContent(responseResult, { embedImages: false, verbose: Boolean(params.arguments?.verbose) }),

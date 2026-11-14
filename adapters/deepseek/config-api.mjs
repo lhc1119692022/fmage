@@ -5,7 +5,9 @@ import { createHash } from 'node:crypto';
 import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-export const TRANSPORTS = ['openai-images', 'gemini-generate-content', 'midjourney'];
+export const SEEDREAM_TRANSPORTS = ['seedream-ark', 'seedream-apimart', 'seedream-seedrouter'];
+export const SEEDREAM_MODEL_FAMILIES = ['seedream-5.0-pro', 'seedream-5.5'];
+export const TRANSPORTS = ['openai-images', 'gemini-generate-content', 'midjourney', ...SEEDREAM_TRANSPORTS];
 export const RUNNINGHUB_ORIGINS = ['https://www.runninghub.cn', 'https://www.runninghub.ai'];
 export const INSTANCE_TYPES = ['default', 'plus', 'ultra'];
 // Mirrors mcp/retry-policy.mjs; the adapter is packaged at the bundle root, so
@@ -37,6 +39,9 @@ export function maskSecret(value) {
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function modelEndpoints(transport, base) {
+  if (transport === 'seedream-ark') {
+    return /\/api\/v3$/i.test(base) ? [`${base}/models`] : [`${base}/api/v3/models`];
+  }
   const versioned = /\/v\d+(?:beta)?$/i.test(base);
   if (transport === 'gemini-generate-content') {
     return versioned ? [`${base}/models`] : [`${base}/v1beta/models`, `${base}/v1/models`];
@@ -192,7 +197,8 @@ export function view(path, { exists, revision, config }) {
     : (active[0] ?? null);
   return {
     path, exists, revision,
-    transports: TRANSPORTS, runninghubOrigins: RUNNINGHUB_ORIGINS, instanceTypes: INSTANCE_TYPES,
+    transports: TRANSPORTS, seedreamModelFamilies: SEEDREAM_MODEL_FAMILIES,
+    runninghubOrigins: RUNNINGHUB_ORIGINS, instanceTypes: INSTANCE_TYPES,
     default_provider: defaultProvider,
     show_provider_pill: config.show_provider_pill !== false,
     providers: ordered.map(name => {
@@ -200,6 +206,7 @@ export function view(path, { exists, revision, config }) {
       return {
         name, enabled: active.includes(name), transport: String(p.transport ?? ''),
         base_url: String(p.base_url ?? ''), model: String(p.model ?? ''),
+        model_family: typeof p.model_family === 'string' ? p.model_family : '',
         api_key_set: typeof p.api_key === 'string' && p.api_key !== '', api_key_masked: maskSecret(p.api_key),
         api_key_env: typeof p.api_key_env === 'string' ? p.api_key_env : '',
       };
@@ -288,6 +295,14 @@ export function applyUpdate(config, update) {
       target.transport = transport;
       target.base_url = httpUrl(row.base_url, `${key}.base_url`);
       target.model = text(row.model, `${key}.model`, { required: true, max: 200 });
+      if (row.model_family !== undefined) {
+        const family = text(row.model_family, `${key}.model_family`, { max: 100 });
+        if (family && !SEEDREAM_MODEL_FAMILIES.includes(family)) {
+          throw new ConfigError(`${key}: unsupported model_family ${family}.`);
+        }
+        if (family) target.model_family = family;
+        else delete target.model_family;
+      }
       if (!from && row.api_key === undefined) target.api_key = '';
       applySecret(target, row.api_key, `${key}.api_key`);
       providers[key] = target;

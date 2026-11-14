@@ -138,7 +138,8 @@ alongside the Codex plugin cache. Both use host-private locations, never `~/.age
 after a refresh; this does not resubmit any image request.
 See [host adapters](adapters/README.md).
 
-Providers select a protocol: openai-images, gemini-generate-content, or midjourney.
+Providers select a protocol: openai-images, gemini-generate-content, midjourney,
+seedream-ark, seedream-apimart, or seedream-seedrouter.
 There are no channel-specific execution profiles or model allowlists for OpenAI Images.
 For asynchronous OpenAI Images APIs, configure async_mode=true; this submits with
 async=true and polls /images/tasks/{task_id}. Configure image_field as auto,
@@ -170,6 +171,71 @@ separately, and exposes count mismatches. Pending/query/download failures keep r
 without resubmitting. Explicit get_image_task_status(provider, remote_task_id) retrieves the
 same task. Saved task identity retains the original model across model switches and requires
 the original service and credential. Retrieval is not a new generation request.
+
+### Seedream 5.0 Pro and 5.5
+
+Seedream has separate platform protocols; hostnames and nicknames never select one implicitly.
+The inactive templates in `config/providers.example.json` cover:
+
+| Transport | Model | Submission / retrieval |
+| --- | --- | --- |
+| seedream-ark | doubao-seedream-5-0-pro-260628 | /api/v3/images/generations, synchronous |
+| seedream-apimart | seedream-5-0-pro (also seedream-5.0-pro) | /v1/images/generations, then /v1/tasks/{id} |
+| seedream-apimart | seedream-5-5 | /v1/images/generations, then /v1/tasks/{id} |
+| seedream-seedrouter | seedream-5-0-pro | /v1/images/generations, then /v1/tasks/{id} |
+
+Classification accepts doubao, seedream, or both, platform decorations, case variations and
+dot/hyphen/underscore version separators. It requires exact 5.0 + Pro or exact 5.5 without
+an unconfirmed tier. Lite/Flash/Preview, ambiguous versions, 5.50 and short patch versions
+are rejected. The official doubao-seedream-5-0-260128 ID is Lite and is never treated as Pro.
+Opaque aliases and Ark Endpoint IDs can explicitly set `model_family` to `seedream-5.0-pro`
+or `seedream-5.5`; this cannot override a contradictory version or tier. Wire model IDs stay
+unchanged. Ark/SeedRouter 5.5 is unconfirmed and not enabled.
+
+Defaults are 2K, PNG, watermark=false, opaque background, and fixed standard prompt optimization.
+No GPT quality/moderation/compression or Banana thinking controls are mapped to Seedream.
+There is no exposed optimization switch. Explicit transparent-background requests are forwarded according to platform documentation; JPEG is changed to PNG, while provider-specific alpha-reference requirements and success are left to the platform.
+Explicit resolution tiers map downward to 1K/1.5K/2K (4K becomes 2K, with a warning);
+requests below 1K fail instead of being enlarged. Only explicit WIDTHxHEIGHT requests use
+exact pixels, taking precedence over tier/aspect, and must satisfy 921600..4624220 pixels
+and 1:16..16:1. Tier plus aspect is never converted to exact pixels automatically.
+Ark/SeedRouter send the tier and require the ratio in the already-finished prompt; APIMart
+sends the ratio plus resolution. The official Ark size table is reference metadata, not a
+promise that each platform returns identical pixel dimensions. The transport never rewrites prompts.
+
+Ark/APIMart convert local files and downloaded references to Data URI, preserving input order
+and limiting references to 10. SeedRouter accepts public URLs only and refuses local files,
+Data URI and flattened annotations before submission, without uploading to external storage.
+DSH's pen/box/text annotations use its existing flatten path on Seedream: the layer is
+composited into the first original image, while prompt text stays unchanged.
+
+`output_format` selects PNG/JPEG encoding. `response_format` selects URL/base64 carriage on
+Ark only; APIMart/SeedRouter expose URL results only. APIMart's same-named legacy encoding
+alias is never forwarded as a carrier. APIMart's inconsistent older Pro task example is read
+alongside its documented code/data task envelope; this is protocol compatibility, not live API validation.
+
+The explicit **Fmage SD分层** entry (`fmage-seedream-layers`) calls `decompose_image`
+once with exactly one PNG/JPEG source. It returns the base, original transparent PNG layers,
+and optional z_index/name/description/bounding_box/OCR metadata in the manifest. No contact sheet
+or forced opaque layer conversion is performed. Decomposition accepts tiers only, preserves
+source ratios and does not replace the latest ordinary edit input. APIMart 5.5 offers max_images
+2..100 (default 30 including the base) and optional text_recognition; Pro has a maximum of 17
+outputs and no adjustable count/OCR controls. Actual output count may be smaller.
+
+Seedream never automatically resubmits, including when the global retry switch is on.
+Remote task IDs survive polling/download failures; retrieval uses GET/download only and checks
+the original service and credential fingerprint when a checkpoint exists. Checkpoints preserve
+the original model across configuration changes. Ark has no remote task query endpoint: a local
+`recovery_id` can resume downloaded URL delivery through the same status tool's remote_task_id
+field, but cannot recover a submission whose result was never received. API keys and input
+Data URI bytes are excluded from manifests/checkpoints. No paid generation is part of tests.
+
+Sources: [Ark API](https://docs.volcengine.com/docs/zh/ark/image-generation-api.md),
+[Ark models](https://docs.volcengine.com/docs/zh/ark/model-list.md),
+[APIMart Pro](https://docs.apimart.ai/cn/api-reference/images/seedream-5-0-pro/generation.md),
+[APIMart 5.5](https://docs.apimart.ai/cn/api-reference/images/seedream-5-5/generation.md),
+[APIMart tasks](https://docs.apimart.ai/cn/api-reference/tasks/status.md),
+[SeedRouter Pro](https://seedrouter.ai/docs/seedream-5-0-pro.md).
 
 Nano Banana capabilities are shared across protocols and preserve the configured model ID:
 

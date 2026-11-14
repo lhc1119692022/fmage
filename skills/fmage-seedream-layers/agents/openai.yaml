@@ -1,0 +1,7 @@
+interface:
+  display_name: "Fmage SD分层"
+  short_description: "仅显式调用，将一张图拆为底图与保留透明度的 PNG 图层"
+  default_prompt: "Use $fmage-seedream-layers to decompose this image into a base image and transparent PNG layers."
+
+policy:
+  allow_implicit_invocation: false

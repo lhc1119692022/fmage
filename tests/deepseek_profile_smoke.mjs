@@ -62,12 +62,12 @@ try {
     await host.plugin(boot.PluginPackages, { resolution });
   });
   const skills = await ctx.skills.list();
-  assert.equal(skills.length, 7);
-  for (const name of ['fmage-direct', 'fmage-svg', 'fmage-gif']) {
+  assert.equal(skills.length, 8);
+  for (const name of ['fmage-direct', 'fmage-svg', 'fmage-gif', 'fmage-seedream-layers']) {
     assert.equal(skills.find(s => s.name === name).invocation.modelInvocable, false);
   }
   const names = [...ctx.tools.view().visible.keys()].filter(n => n.startsWith('mcp__Fmage__'));
-  assert.equal(names.length, 10);
+  assert.equal(names.length, 11);
   assert(names.includes('mcp__Fmage__generate_image'));
   assert(names.includes('mcp__Fmage__generate_svg'));
   assert(names.includes('mcp__Fmage__generate_gif'));

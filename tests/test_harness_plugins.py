@@ -237,7 +237,7 @@ class HarnessPluginsTests(unittest.TestCase):
             text = files[f"skills/{name}/SKILL.md"].decode()
             self.assertTrue(text.startswith(f"---\nname: {name}\n"))
             self.assertIn(hp.DESCRIPTIONS[name], text)
-            explicit_only = name in {"fmage-direct", "fmage-svg", "fmage-gif"}
+            explicit_only = name in {"fmage-direct", "fmage-svg", "fmage-gif", "fmage-seedream-layers"}
             self.assertIn(f"disable-model-invocation: {'true' if explicit_only else 'false'}", text)
             self.assertNotIn("/Fmage SVG", text)
             self.assertNotIn("/Fmage GIF", text)
@@ -245,7 +245,7 @@ class HarnessPluginsTests(unittest.TestCase):
             self.assertNotIn("mcp__Fmage.", text)
         catalog = {entry["name"]: entry for entry in json.loads(files["catalog.json"])}
         self.assertEqual(set(catalog), set(hp.SKILLS))
-        for name in ("fmage-direct", "fmage-svg", "fmage-gif"):
+        for name in ("fmage-direct", "fmage-svg", "fmage-gif", "fmage-seedream-layers"):
             self.assertFalse(catalog[name]["modelInvocable"])
         self.assertTrue(catalog["fmage"]["modelInvocable"])
         regression = files["skills/fmage-image-regression/SKILL.md"].decode()
@@ -264,6 +264,28 @@ class HarnessPluginsTests(unittest.TestCase):
             self.assertIn("you cannot see", built)
             self.assertIn("right away", built)
 
+    def test_seedream_layer_skill_is_explicit_and_preserves_decomposition_contract(self):
+        files = hp.payload()
+        skill = files["skills/fmage-seedream-layers/SKILL.md"].decode()
+        self.assertIn("disable-model-invocation: true", skill)
+        self.assertIn("`/fmage-seedream-layers`", skill)
+        self.assertNotIn("`/Fmage SD分层`", skill)
+        for expected in ("`decompose_image` once", "exactly one", "`prompt` is optional",
+                         "instructions unchanged", "2 to 100", "default 30", "5.5-only",
+                         "`task_id`", "`remote_task_id`", "alpha channel", "`bbox`", "`z_index`",
+                         "`name`", "`description`", "SeedRouter accepts HTTP(S) URLs only"):
+            self.assertIn(expected, skill)
+        yaml = (hp.ROOT / "skills/fmage-seedream-layers/agents/openai.yaml").read_text(encoding="utf-8")
+        self.assertIn('display_name: "Fmage SD分层"', yaml)
+        self.assertIn("Fmage SD分层", hp.DESCRIPTIONS["fmage-seedream-layers"])
+        self.assertIn("allow_implicit_invocation: false", yaml)
+        for name in ("fmage", "fmage-direct"):
+            annotation = files[f"skills/{name}/SKILL.md"].decode()
+            self.assertIn("seedream-ark", annotation)
+            self.assertIn("flatten", annotation)
+            self.assertIn("<point>", annotation)
+            self.assertIn("<bbox>", annotation)
+
     def test_archive_allowlist(self):
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp)
@@ -271,6 +293,10 @@ class HarnessPluginsTests(unittest.TestCase):
             self.assertNotIn("config/providers.json", files)
             self.assertNotIn("scripts/harness_plugins.py", files)
             self.assertIn("config/gpt-image-model-families.json", files)
+            for name in ("mcp/seedream-models.mjs", "scripts/seedream_models.py",
+                         "scripts/seedream_transport.py", "config/seedream-model-capabilities.json",
+                         "skills/fmage-seedream-layers/SKILL.md"):
+                self.assertIn(name, files)
             # Every file the MCP server loads from the plugin root must ship,
             # except the reader only the Codex registration switches on.
             server = (hp.ROOT / "mcp/server.mjs").read_text(encoding="utf-8")

@@ -17,7 +17,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ("fmage", "fmage-direct", "fmage-config", "fmage-workflow", "fmage-image-regression", "fmage-svg", "fmage-gif")
+SKILLS = ("fmage", "fmage-direct", "fmage-config", "fmage-workflow", "fmage-image-regression", "fmage-svg", "fmage-gif", "fmage-seedream-layers")
 DESCRIPTIONS = {
     "fmage": "Fmage 图片生成与编辑：理解并扩写本次提示词，支持参考图、批量图片及指定模型。仅用于用户要求交付图片时；直传请求使用 fmage-direct。",
     "fmage-direct": "Fmage 直传生图：仅在用户明确选择此入口时使用。保留提示词原文，不扩写、不翻译、不润色，只提取明确的交付参数。",
@@ -26,25 +26,27 @@ DESCRIPTIONS = {
     "fmage-image-regression": "Fmage 图片退步：对本地图片执行固定的缩小、模糊与单色噪点处理；通过 regress_image 一次完成，不调用创意生图模型。",
     "fmage-svg": "Fmage SVG：仅在用户明确选择此入口时使用。通过 generate_svg 用 gpt-image-2.6 生成单个静态 SVG 矢量图。",
     "fmage-gif": "Fmage GIF：仅在用户明确选择此入口时使用。通过 generate_gif 用 gpt-image-2.6 生成单个 GIF 动图。",
+    "fmage-seedream-layers": "Fmage SD分层：仅在用户明确选择此入口时使用。通过 decompose_image 将一张图拆为底图、透明 PNG 图层及定位元数据。",
 }
 # Entries the model must never select on its own; only the user invokes them.
-EXPLICIT_ONLY_SKILLS = frozenset({"fmage-direct", "fmage-svg", "fmage-gif"})
+EXPLICIT_ONLY_SKILLS = frozenset({"fmage-direct", "fmage-svg", "fmage-gif", "fmage-seedream-layers"})
 RUNTIME_SCRIPTS = (
     "banana_models.py", "gemini_generate_content_transport.py",
     "midjourney_transport.py", "transport_common.py",
     "openai_images_transport.py", "openai_images_async_transport.py",
+    "seedream_models.py", "seedream_transport.py",
     # Matches sidebar annotations to a host-normalized copy of the upload.
     "image_fingerprint.py",
     # Swaps that copy for the original the composer uploaded.
     "original_restore.py",
 )
-CONFIG_FILES = ("providers.example.json", "workflows.example.json", "midjourney-v8.2-contract.json", "banana-model-capabilities.json", "gpt-image-model-families.json")
+CONFIG_FILES = ("providers.example.json", "workflows.example.json", "midjourney-v8.2-contract.json", "banana-model-capabilities.json", "gpt-image-model-families.json", "seedream-model-capabilities.json")
 # Harness checks dsh peers with includePrerelease=True. Keep the oldest
 # supported runtime as the floor, allowing future releases and prereleases.
 DEEPSEEK_PEER_VERSIONS = ">=0.2.0-rc.2"
-# The server lists ten of its twelve tools: trace_image_job_plan and probe_image_generation
+# The server lists eleven tools: trace_image_job_plan and probe_image_generation
 # stay callable by name but are no longer part of the advertised surface.
-MCP_TOOL_COUNT = 10
+MCP_TOOL_COUNT = 11
 
 
 def local_root() -> Path:
@@ -77,6 +79,7 @@ def adapt(text: str) -> str:
     text = re.sub(r"\$fmage([a-z-]*)", r"/fmage\1", text)
     text = text.replace("`/Fmage 直传生图`", "`/fmage-direct`")
     text = text.replace("`/Fmage SVG`", "`/fmage-svg`").replace("`/Fmage GIF`", "`/fmage-gif`")
+    text = text.replace("`/Fmage SD分层`", "`/fmage-seedream-layers`")
     text = text.replace("`view_image`", "the host's image inspection tool")
     text = text.replace("config/workflows.example.json", "../../config/workflows.example.json")
     text = text.replace("config/providers.example.json", "../../config/providers.example.json")
@@ -94,6 +97,8 @@ def skill_text(name: str) -> str:
         "工具名使用 mcp__Fmage__ 前缀，例如 mcp__Fmage__generate_image、mcp__Fmage__edit_image。\n"
         "只使用当前请求选择的入口；/fmage-direct 或用户明确说“Fmage 直传生图”才选择直传；"
         "/fmage-svg、/fmage-gif 或用户明确说“Fmage SVG”“Fmage GIF”才使用 generate_svg、generate_gif。"
+        "/fmage-seedream-layers 或用户明确选择“Fmage SD分层”才使用 decompose_image，"
+        "不要为该入口加载普通生图或直传技能。"
         "普通生图使用 fmage。命令的展示名称以当前宿主的技能菜单为准。\n"
         "附件使用宿主给出的可读取本地路径；若只有附件标识，先用宿主的附件能力解析路径，"
         "不得把标识当作文件路径。输出使用工具返回的图片和文件链接；不能预览时交付实际保存路径。\n"
@@ -119,7 +124,7 @@ def skill_text(name: str) -> str:
 
 def payload() -> dict[str, bytes]:
     files: dict[str, bytes] = {}
-    for directory, names in (("mcp", ("server.mjs", "workflows.mjs", "timeout-policy.mjs", "retry-policy.mjs")),
+    for directory, names in (("mcp", ("server.mjs", "workflows.mjs", "timeout-policy.mjs", "retry-policy.mjs", "seedream-models.mjs")),
                              ("scripts", RUNTIME_SCRIPTS), ("config", CONFIG_FILES)):
         for name in names:
             files[f"{directory}/{name}"] = (ROOT / directory / name).read_bytes()
@@ -133,7 +138,7 @@ def payload() -> dict[str, bytes]:
     version = read_json(ROOT / ".codex-plugin/plugin.json")["version"]
     files["package.json"] = json_bytes({
         "name": "dsh-fmage", "version": version,
-        "description": "Fmage：图片生成、直传生图、SVG 与 GIF 生成、图片退步、RunningHub 工作流与配置；DeepSeek Harness 桌面版专用。",
+        "description": "Fmage：图片生成、直传生图、Fmage SD分层、SVG 与 GIF 生成、图片退步、RunningHub 工作流与配置；DeepSeek Harness 桌面版专用。",
         "type": "module", "main": "index.mjs",
         "exports": {".": "./index.mjs", "./client": "./client.js", "./package.json": "./package.json"},
         # dsh.client publishes the settings page into the Desktop/Web client module graph.

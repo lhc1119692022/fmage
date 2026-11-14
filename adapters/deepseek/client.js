@@ -213,6 +213,8 @@ window.__ModuleLoader__.load({
       complexityHint: '仅对 gpt-image-2.6 系列模型生效，生成与编辑都会发送；2.5 及更早模型永不发送。False 表示不发送，由官方默认按 high 处理。',
       add: '添加提供商', addWorkflow: '添加工作流',
       name: '名称', transport: 'Transport', baseUrl: 'Base URL', model: 'Model', apiKey: 'API Key',
+      modelFamily: 'Seedream 模型身份（可选）',
+      modelFamilyHint: '仅用于自定义模型别名或火山 ep endpoint 的能力识别，不改变实际发送的 Model。留空按严格模型 ID 识别；不将 Lite/Flash 识别为 Pro。5.5 仅支持 APIMart。',
       enable: '启用 {name}', remove: '移除', show: '显示密钥', hide: '隐藏密钥',
       pill: '生图', pillTitle: '生图提供商', pillKeySet: 'Key 已配置', pillKeyMissing: '未配置 Key',
       pillSwitchFailed: '切换失败',
@@ -238,6 +240,7 @@ window.__ModuleLoader__.load({
       annModeMarkupHint: '把透明标注层作为 markup 单独发送；原图不变，标记由模型抹除。',
       annModeFlattenHint: '保存时用合成图替换输入框里的原图，发送前可恢复；标记可能残留在结果里。',
       annModeUnsupported: '当前模型不是 GPT Image 2.5/2.6，只能用合成。',
+      annModeSeedream: 'Seedream 仅使用合成标记，支持画笔、方框和文字；不发送独立 markup，也不改写提示词。',
       annComment: '评论', annCommentPlaceholder: '添加评论…',
       annToolSelect: '选择', annDone: '完成', annSend: '发送', annRotate: '旋转', annMove: '移动', annDeleteText: '删除文字',
       annZoomIn: '放大', annZoomOut: '缩小', annZoomFit: '适应窗口', annNothing: '还没有标注或评论。',
@@ -282,6 +285,8 @@ window.__ModuleLoader__.load({
       complexityHint: 'Applies only to gpt-image-2.6 series models, on both generation and edits; never sent to 2.5 or earlier. False omits the field, so the API default (high) applies.',
       add: 'Add provider', addWorkflow: 'Add workflow',
       name: 'Name', transport: 'Transport', baseUrl: 'Base URL', model: 'Model', apiKey: 'API key',
+      modelFamily: 'Seedream model identity (optional)',
+      modelFamilyHint: 'Identifies capabilities for custom aliases or Ark ep endpoints without changing the wire model. Leave empty for strict model-ID recognition; Lite/Flash are not Pro. 5.5 requires APIMart.',
       enable: 'Enable {name}', remove: 'Remove', show: 'Show key', hide: 'Hide key',
       pill: 'Image', pillTitle: 'Image provider', pillKeySet: 'Key configured', pillKeyMissing: 'No key',
       pillSwitchFailed: 'Switch failed',
@@ -298,6 +303,7 @@ window.__ModuleLoader__.load({
       annModeMarkupHint: 'Send the transparent layer as markup; the target image stays untouched and the model removes the marks.',
       annModeFlattenHint: 'Saving swaps the composer image for a copy with the marks burned in; you can undo it before sending. The marks may survive into the result.',
       annModeUnsupported: 'This model is not GPT Image 2.5/2.6, so only flatten is available.',
+      annModeSeedream: 'Seedream uses flattened pen, box, and text marks only; no independent markup or prompt rewriting.',
       annComment: 'Comment', annCommentPlaceholder: 'Add a comment…',
       annToolSelect: 'Select', annDone: 'Done', annSend: 'Send', annRotate: 'Rotate', annMove: 'Move', annDeleteText: 'Delete text',
       annZoomIn: 'Zoom in', annZoomOut: 'Zoom out', annZoomFit: 'Fit to view', annNothing: 'Nothing to save yet.',
@@ -377,6 +383,8 @@ window.__ModuleLoader__.load({
     }
 
     let uid = 0;
+    const SEEDREAM_TRANSPORTS = ['seedream-ark', 'seedream-apimart', 'seedream-seedrouter'];
+    const isSeedreamTransport = transport => SEEDREAM_TRANSPORTS.includes(transport);
     const key = () => `row-${++uid}`;
     // Editable draft rows; `from` remembers the stored name so renames keep unshown fields.
     const toDraft = view => {
@@ -407,7 +415,8 @@ window.__ModuleLoader__.load({
       const active = draft.workflows.find(w => w.id === draft.defaultWorkflow);
       const secret = row => row.api_key === undefined ? {} : { api_key: row.api_key };
       return {
-        providers: draft.providers.map(p => ({ name: p.name, from: p.from, enabled: p.enabled, transport: p.transport, base_url: p.base_url, model: p.model, ...secret(p) })),
+        providers: draft.providers.map(p => ({ name: p.name, from: p.from, enabled: p.enabled, transport: p.transport, base_url: p.base_url, model: p.model,
+          ...(isSeedreamTransport(p.transport) ? { model_family: p.model_family ?? '' } : {}), ...secret(p) })),
         workflow_connections: draft.connections.map(c => ({ name: c.name, from: c.from, base_url: c.base_url, ...secret(c) })),
         workflows: draft.workflows.map(w => {
           let inputs;
@@ -563,7 +572,10 @@ window.__ModuleLoader__.load({
             currentModels?.error ? h('p', { className: 'fmg-hint fmg-error', role: 'alert' }, currentModels.error) : null,
             currentModels?.items && !currentModels.items.length ? h('p', { className: 'fmg-hint' }, t('noModels')) : null,
             models,
-            models ? h('p', { className: 'fmg-hint' }, t('modelsHint')) : null) })) : null,
+            models ? h('p', { className: 'fmg-hint' }, t('modelsHint')) : null) }),
+          isSeedreamTransport(row.transport) ? Field({ id: f('family'), label: t('modelFamily'), wide: true, children: h(React.Fragment, null,
+            h(Select, { id: f('family'), value: row.model_family ?? '', options: ['', 'seedream-5.0-pro', 'seedream-5.5'], onChange: model_family => update({ model_family }) }),
+            h('p', { className: 'fmg-hint' }, t('modelFamilyHint'))) }) : null) : null,
         open ? h('div', { className: 'fmg-actions' },
           h(Button, { size: 'sm', variant: 'ghost', onClick: remove }, t('remove'))) : null);
     }
@@ -1425,6 +1437,7 @@ window.__ModuleLoader__.load({
       const [sliding, setSliding] = useState(false);
       const [preferredMode, setPreferredMode] = useState(storedAnnMode);
       const [capable, setCapable] = useState(false);
+      const [seedream, setSeedream] = useState(false);
       const mode = capable && preferredMode === 'markup' ? 'markup' : 'flatten';
       const [busy, setBusy] = useState(false);
       const [toast, setToast] = useState(null);
@@ -1504,6 +1517,7 @@ window.__ModuleLoader__.load({
               || providers.find(item => item.enabled) || null;
             const supported = Boolean(active) && active.transport === 'openai-images' && isMarkupModel(active.model);
             setCapable(supported);
+            setSeedream(isSeedreamTransport(active?.transport));
           }).catch(() => { /* config unavailable: keep the current mode */ });
         };
         sync();
@@ -2300,7 +2314,7 @@ window.__ModuleLoader__.load({
         type: 'button', className: className || 'fmg-ann-tb', ...props,
       }, annGlyph(ANN_ICONS[name]), h('span', null, label));
 
-      const modeTitle = !capable ? t('annModeUnsupported')
+      const modeTitle = seedream ? t('annModeSeedream') : !capable ? t('annModeUnsupported')
         : mode === 'markup' ? t('annModeMarkupHint') : t('annModeFlattenHint');
 
       const mainBar = h('div', { className: 'fmg-ann-bar', role: 'toolbar', onPointerDown: stopUi },
@@ -2313,7 +2327,7 @@ window.__ModuleLoader__.load({
           // should learn why 分层 is unavailable.
           'aria-disabled': !capable,
           onClick: () => {
-            if (!capable) { notify(t('annModeUnsupported'), true); return; }
+            if (!capable) { notify(modeTitle, true); return; }
             const next = mode === 'markup' ? 'flatten' : 'markup';
             setPreferredMode(next);
             storeAnnMode(next);

@@ -37,7 +37,8 @@ BASELINE_INSTRUCTIONS = (
     "Set prompt_mode to expand for fmage or direct for fmage-direct. This records the entry already selected, not a later prompt-processing step. "
     "The selection is request-local; polling follows the submitted task without changing its mode. "
     "Do not create a separate plan, preparation pass, trace/status preflight, or repeated rewrite. "
-    "Use fmage-svg with generate_svg, or fmage-gif with generate_gif, only when the user explicitly invokes Fmage SVG or Fmage GIF for this request; never call those tools otherwise."
+    "Use fmage-svg with generate_svg, or fmage-gif with generate_gif, only when the user explicitly invokes Fmage SVG or Fmage GIF for this request; never call those tools otherwise. "
+    "For explicitly requested Fmage SD分层, use fmage-seedream-layers with decompose_image instead of ordinary generation or editing."
 )
 TRANSPARENT_TEST_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WlD7xkAAAAASUVORK5CYII="
@@ -197,8 +198,8 @@ class PromptPolicyIsolationTests(unittest.TestCase):
         response = call_server(config, "tools/list", {})
         tools = tool_map(response)
 
-        self.assertEqual(set(tools), BASELINE_TOOL_NAMES | SPECIAL_FORMAT_TOOLS)
-        self.assertEqual(len(tools), 10)
+        self.assertEqual(set(tools), BASELINE_TOOL_NAMES | SPECIAL_FORMAT_TOOLS | {"decompose_image"})
+        self.assertEqual(len(tools), 11)
         serialized = json.dumps(tools, ensure_ascii=False).lower()
         for removed_detail in (
             "dall-e",
