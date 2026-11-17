@@ -1,6 +1,6 @@
 {
   "name": "fmage",
-  "version": "0.1.0+codex.20261110173317",
+  "version": "0.1.0+codex.20261116195923",
   "description": "Generate and reference-edit images through OpenAI Images, Gemini/Nano Banana, Midjourney and Seedream adapters, with expanded/direct prompt entries, Seedream layer decomposition and local image regression.",
   "author": {
     "name": "Local developer"

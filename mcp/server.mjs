@@ -120,8 +120,15 @@ const GPT_IMAGE_EXTENDED_QUALITY_FAMILIES = ["gpt-image-2.5", "gpt-image-2.6"];
 const GPT_IMAGE_MARKUP_FAMILIES = ["gpt-image-2.5", "gpt-image-2.6"];
 const ASYNC_DEFAULT_RESPONSE_FORMAT = "url";
 
+// Seedream generation uses OpenAI-compatible image endpoints with its own
+// model capabilities; the retired Ark transports are not public choices.
+const TRANSPORT_SEEDREAM = "seedream";
+const OPENAI_COMPATIBLE_IMAGE_TRANSPORTS = new Set([TRANSPORT_OPENAI_IMAGES, TRANSPORT_SEEDREAM]);
+const isOpenAiCompatibleImageProvider = (provider) =>
+  OPENAI_COMPATIBLE_IMAGE_TRANSPORTS.has(provider?.transport);
+
 const TRANSPORTS = {
-  ...Object.fromEntries(SEEDREAM_TRANSPORTS.map(name => [name, join(PLUGIN_ROOT, "scripts", "seedream_transport.py")])),
+  [TRANSPORT_SEEDREAM]: join(PLUGIN_ROOT, "scripts", "seedream_images_transport.py"),
   [TRANSPORT_MIDJOURNEY]: join(PLUGIN_ROOT, "scripts", "midjourney_transport.py"),
   [TRANSPORT_OPENAI_IMAGES]: join(PLUGIN_ROOT, "scripts", "openai_images_transport.py"),
   [TRANSPORT_GEMINI_GENERATE_CONTENT]: join(
@@ -131,12 +138,13 @@ const TRANSPORTS = {
   ),
 };
 const EDIT_ARGUMENT_MAPPINGS = {
-  ...Object.fromEntries(SEEDREAM_TRANSPORTS.map(name => [name, { primaryImageIndex: "--primary-image-index" }])),
   [TRANSPORT_MIDJOURNEY]: { primaryImageIndex: "--primary-image-index" },
   [TRANSPORT_OPENAI_IMAGES]: { primaryImageIndex: "--primary-image-index" },
+  [TRANSPORT_SEEDREAM]: { primaryImageIndex: "--primary-image-index" },
   [TRANSPORT_GEMINI_GENERATE_CONTENT]: { primaryImageIndex: "--primary-image-index" },
 };
 const ASYNC_TRANSPORT_SCRIPT = join(PLUGIN_ROOT, "scripts", "openai_images_async_transport.py");
+const SEEDREAM_ASYNC_SCRIPT = join(PLUGIN_ROOT, "scripts", "seedream_images_async_transport.py");
 const REGRESSION_SCRIPT = join(
   PLUGIN_ROOT,
   "skills",
@@ -727,7 +735,7 @@ async function resolveProvider(requestedProvider, requireKey = true) {
   }
   if (SEEDREAM_TRANSPORTS.includes(transport)) {
     seedreamModelCapability({ transport, model, raw });
-    asyncMode = transport !== "seedream-ark";
+    asyncMode = false;
   }
   let midjourney = null;
   if (transport === TRANSPORT_MIDJOURNEY) {
@@ -904,7 +912,6 @@ function commonArguments(args, promptFile, provider) {
   appendOption(argv, "--api-key-env", "FMAGE_ACTIVE_API_KEY");
   if (isSeedreamProvider(provider)) {
     appendOption(argv, "--transport", provider.transport);
-    appendOption(argv, "--model-family", provider.raw.model_family);
     appendOption(argv, "--size", args.size);
     appendOption(argv, "--aspect", args.aspect);
     appendOption(argv, "--resolution", args.resolution);
@@ -927,17 +934,20 @@ function commonArguments(args, promptFile, provider) {
   appendOption(argv, "--size", args.size);
   appendOption(argv, "--aspect", args.aspect);
   appendOption(argv, "--resolution", args.resolution);
-  const quality = args.quality ?? defaultQualityForProvider(provider);
-  appendOption(argv, "--quality", quality);
+  if (provider.transport !== TRANSPORT_SEEDREAM) {
+    appendOption(argv, "--quality", args.quality ?? defaultQualityForProvider(provider));
+  }
   appendOption(argv, "--output-dir", outputDir);
   appendOption(argv, "--timeout", timeoutSeconds(args.timeout, provider.raw.timeout));
 
-  if (provider.transport === "openai-images") {
-    appendOption(argv, "--moderation", args.moderation ?? "low");
-    appendOption(argv, "--background", args.background ?? "auto");
+  if (isOpenAiCompatibleImageProvider(provider)) {
+    if (provider.transport === TRANSPORT_OPENAI_IMAGES) {
+      appendOption(argv, "--moderation", args.moderation ?? "low");
+      appendOption(argv, "--output-compression", args.output_compression);
+      appendSpecialFormatArguments(argv, args, provider);
+    }
+    appendOption(argv, "--background", args.background ?? (provider.transport === TRANSPORT_SEEDREAM ? "opaque" : "auto"));
     appendOption(argv, "--output-format", args.output_format ?? "png");
-    appendOption(argv, "--output-compression", args.output_compression);
-    appendSpecialFormatArguments(argv, args, provider);
   } else if (provider.transport === TRANSPORT_GEMINI_GENERATE_CONTENT) {
     appendOption(argv, "--generation-config-format", provider.raw.generation_config_format);
     appendOption(argv, "--output-format", args.output_format ?? "png");
@@ -960,14 +970,18 @@ function commonArguments(args, promptFile, provider) {
   return argv;
 }
 
+function asyncTransportScript(provider) {
+  return provider.transport === TRANSPORT_SEEDREAM ? SEEDREAM_ASYNC_SCRIPT : ASYNC_TRANSPORT_SCRIPT;
+}
+
 function providerTransportScript(provider) {
-  return provider.asyncMode && provider.transport === TRANSPORT_OPENAI_IMAGES
-    ? ASYNC_TRANSPORT_SCRIPT : TRANSPORTS[provider.transport];
+  return provider.asyncMode && isOpenAiCompatibleImageProvider(provider)
+    ? asyncTransportScript(provider) : TRANSPORTS[provider.transport];
 }
 
 function appendEditArguments(argv, args, provider) {
   const mapping = EDIT_ARGUMENT_MAPPINGS[provider.transport];
-  if (provider.transport === TRANSPORT_OPENAI_IMAGES) {
+  if (isOpenAiCompatibleImageProvider(provider)) {
     const imageField = nonEmptyString(provider.raw.image_field);
     if (imageField && !["auto", "image", "image[]"].includes(imageField)) {
       throw new Error('Provider image_field must be "auto", "image", or "image[]".');
@@ -998,13 +1012,15 @@ function asyncImageArguments(args, promptFile, provider) {
   appendOption(argv, "--size", args.size);
   appendOption(argv, "--aspect", args.aspect);
   appendOption(argv, "--resolution", args.resolution);
-  appendOption(argv, "--quality", args.quality ?? defaultQualityForProvider(provider));
-  appendOption(argv, "--moderation", args.moderation ?? "low");
-  appendOption(argv, "--background", args.background ?? "auto");
+  if (provider.transport === TRANSPORT_OPENAI_IMAGES) {
+    appendOption(argv, "--quality", args.quality ?? defaultQualityForProvider(provider));
+    appendOption(argv, "--moderation", args.moderation ?? "low");
+    appendOption(argv, "--output-compression", args.output_compression);
+    appendSpecialFormatArguments(argv, args, provider);
+  }
+  appendOption(argv, "--background", args.background ?? (provider.transport === TRANSPORT_SEEDREAM ? "opaque" : "auto"));
   appendOption(argv, "--output-format", args.output_format ?? "png");
-  appendOption(argv, "--output-compression", args.output_compression);
-  appendSpecialFormatArguments(argv, args, provider);
-  if (!isGptImageProvider(provider)) {
+  if (!usesGptImageControls(provider)) {
     appendOption(
       argv,
       "--response-format",
@@ -1139,6 +1155,10 @@ function isGptImageProvider(provider) {
     GPT_IMAGE_MODEL_PATTERNS["gpt-image"].test(nonEmptyString(provider?.model) || "");
 }
 
+function usesGptImageControls(provider) {
+  return isGptImageProvider(provider);
+}
+
 function isImage26Provider(provider) {
   return provider?.transport === TRANSPORT_OPENAI_IMAGES &&
     GPT_IMAGE_MODEL_PATTERNS["gpt-image-2.6"].test(nonEmptyString(provider?.model) || "");
@@ -1159,7 +1179,7 @@ function appendSpecialFormatArguments(argv, args, provider) {
 }
 
 function defaultQualityForProvider(provider) {
-  return isGptImageProvider(provider) ? "high" : "medium";
+  return usesGptImageControls(provider) ? "high" : "medium";
 }
 
 const RESOLUTION_TOKEN_PATTERN = String.raw`(?:\b\d+(?:\.\d+)?\s*k\b|\b\d{3,5}\s*[x×]\s*\d{3,5}\b)`;
@@ -1313,8 +1333,10 @@ function enforceResolutionPolicy(args = {}) {
 
 function enforceDeliveryPolicy(args = {}, provider = null) {
   if (provider?.transport === TRANSPORT_MIDJOURNEY) return args;
-  if (isSeedreamProvider(provider)) {
-    return enforceResolutionPolicy(enforceOutputCompressionPolicy(enforceOutputFormatPolicy(enforceQualityPolicy(args))));
+  if (isSeedreamProvider(provider) || provider?.transport === TRANSPORT_SEEDREAM) {
+    return enforceResolutionPolicy(enforceOutputCompressionPolicy(enforceOutputFormatPolicy(
+      provider?.transport === TRANSPORT_SEEDREAM ? args : enforceQualityPolicy(args),
+    )));
   }
   return inferResolutionFromPrompt(
     enforceResolutionPolicy(enforceOutputCompressionPolicy(enforceOutputFormatPolicy(enforceQualityPolicy(args)))),
@@ -1690,17 +1712,37 @@ function enforceModelCapabilityPolicy(args = {}, provider) {
     );
   }
   enforceMarkupPolicy(args, provider);
+  if (provider.transport === TRANSPORT_SEEDREAM) {
+    if (outputFormat && !["png", "jpeg"].includes(outputFormat)) {
+      throw new Error("Seedream supports PNG or JPEG output only.");
+    }
+    if (args.max_images !== undefined || args.text_recognition !== undefined) {
+      throw new Error("Seedream layer decomposition controls are not available on the image-generation transport.");
+    }
+    const result = { ...args };
+    const ignored = ["quality", "moderation", "thinking_level", "output_compression"]
+      .filter(name => args[name] !== undefined && args[name] !== null && args[name] !== "auto");
+    for (const name of ignored) delete result[name];
+    const warnings = [];
+    if (ignored.length) warnings.push(`Ignored unsupported Seedream parameter(s): ${ignored.join(", " )}; none were sent.`);
+    if (args.background === "transparent" && outputFormat === "jpeg") {
+      result.output_format = "png";
+      warnings.push('Mapped output_format="jpeg" to "png" because transparency requires PNG.');
+    }
+    if (warnings.length) result._model_capability_policy_warning = warnings.join(" " );
+    return result;
+  }
   if (isSeedreamProvider(provider)) {
     const capability = seedreamModelCapability(provider);
     const unsupported = ["quality", "moderation", "thinking_level", "output_compression"]
       .filter(name => args[name] !== undefined && args[name] !== null && args[name] !== "auto");
     if (unsupported.length) throw new Error("Seedream has no equivalent controls for: " + unsupported.join(", ") + ".");
     if (outputFormat && !["png", "jpeg"].includes(outputFormat)) throw new Error("Seedream supports PNG or JPEG output only.");
-    if (args.max_images !== undefined && (!Number.isInteger(args.max_images) || args.max_images < 2 || args.max_images > 100 || !capability.text_recognition)) {
-      throw new Error("max_images requires Seedream 5.5 decomposition and an integer from 2 to 100.");
+    if (args.max_images !== undefined && (!Number.isInteger(args.max_images) || args.max_images < 2 || args.max_images > 100 || capability.text_recognition === false)) {
+      throw new Error("max_images requires decomposition, a model supporting layer controls, and an integer from 2 to 100.");
     }
-    if (args.text_recognition !== undefined && (typeof args.text_recognition !== "boolean" || !capability.text_recognition)) {
-      throw new Error("text_recognition is available only for Seedream 5.5 decomposition.");
+    if (args.text_recognition !== undefined && (typeof args.text_recognition !== "boolean" || (args.text_recognition && capability.text_recognition === false))) {
+      throw new Error("text_recognition requires decomposition and platform support for Seedream 5.5.");
     }
     const background = args.background === "transparent" ? "transparent"
       : args.background === "auto" ? "auto" : "opaque";
@@ -3140,7 +3182,7 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
     // original the composer uploaded goes instead, before the annotation lookup
     // so a layer bound to the original's bytes matches exactly.
     let originalsRestored = [];
-    if (SIDEBAR_ENABLED && command === "edit" && (provider.transport === TRANSPORT_OPENAI_IMAGES || isSeedreamProvider(provider))) {
+    if (SIDEBAR_ENABLED && command === "edit" && (isOpenAiCompatibleImageProvider(provider) || isSeedreamProvider(provider))) {
       const restoredInputs = await restoreOriginalInputs(imageInputPaths(args.images), tempDir);
       if (restoredInputs.restored.length) {
         args = { ...args, images: restoredInputs.images };
@@ -3188,7 +3230,7 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
 
     try {
       const transportArguments =
-        provider.asyncMode && provider.transport === TRANSPORT_OPENAI_IMAGES
+        provider.asyncMode && isOpenAiCompatibleImageProvider(provider)
           ? asyncImageArguments(args, promptFile, provider)
           : commonArguments(args, promptFile, provider);
       const argv = [scriptPath, command, ...transportArguments];
@@ -3227,7 +3269,7 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
           helperEnvironment,
           { timeoutSeconds: helperTimeoutSeconds },
         ),
-        { retries: isSeedreamProvider(provider) ? 0 : retryPolicy.retries },
+        { retries: (isSeedreamProvider(provider) || provider.transport === TRANSPORT_SEEDREAM) ? 0 : retryPolicy.retries },
       );
       const enriched = await enrichResult(result, submittedPrompt, provider);
       enriched.timeout_seconds = timeoutSeconds(args.timeout, provider.raw.timeout);
@@ -3239,7 +3281,7 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
           `Provider request was retried ${attempts - 1} time(s) as a fresh request before succeeding.`,
         ];
       }
-      if (retryPolicy.enabled && !isSeedreamProvider(provider)) {
+      if (retryPolicy.enabled && !isSeedreamProvider(provider) && provider.transport !== TRANSPORT_SEEDREAM) {
         enriched.generation_retry = {
           enabled: true,
           retries: retryPolicy.retries,
@@ -3312,7 +3354,6 @@ async function recoverRemoteImageTask(args) {
     appendOption(argv, "--transport", provider.transport);
     appendOption(argv, "--base-url", provider.baseUrl);
     appendOption(argv, "--model", provider.model);
-    appendOption(argv, "--model-family", provider.raw.model_family);
     appendOption(argv, "--api-key-env", "FMAGE_ACTIVE_API_KEY");
     appendOption(argv, "--output-dir", transportOutputRoot(args, provider));
     appendOption(argv, "--timeout", timeoutSeconds(args.timeout, provider.raw.timeout));
@@ -3348,11 +3389,11 @@ async function recoverRemoteImageTask(args) {
     enriched.provider_model = result.model ?? provider.model;
     return publishResultImages(enriched, args, provider);
   }
-  if (provider.transport !== TRANSPORT_OPENAI_IMAGES) {
+  if (!isOpenAiCompatibleImageProvider(provider)) {
     throw new Error("Remote result retrieval requires the openai-images transport.");
   }
   const timeout = timeoutSeconds(args.timeout, provider.raw.timeout, args._pending_total_timeout);
-  const argv = [ASYNC_TRANSPORT_SCRIPT, "recover"];
+  const argv = [asyncTransportScript(provider), "recover"];
   appendOption(argv, "--remote-task-id", args.remote_task_id);
   appendOption(argv, "--base-url", provider.baseUrl);
   appendOption(argv, "--model", provider.model);
@@ -3587,7 +3628,7 @@ function commonProperties(editing = false) {
     response_format: {
       type: "string",
       enum: ["url", "b64_json"],
-      description: "Response carrier, separate from output_format encoding. Seedream Ark supports url/b64_json; Seedream relays return URLs only and never receive their same-named encoding alias. GPT Image always returns b64_json; omit for GPT Image and Midjourney.",
+      description: "Response carrier, separate from output_format encoding. Seedream Ark supports url/b64_json; Seedream-compatible third parties must support the same synchronous response contract as Ark. GPT Image always returns b64_json; omit for GPT Image and Midjourney.",
     },
     output_dir: {
       type: "string",
@@ -4221,15 +4262,18 @@ async function providerStatus(requestedProvider) {
     api_key_configured: provider.apiKeyConfigured,
     api_key_source: provider.apiKeySource,
     available_providers: Object.keys(provider.config.providers),
-    generation_retry: { enabled: isSeedreamProvider(provider) ? false : retry.enabled, retries: isSeedreamProvider(provider) ? 0 : retry.retries },
+    generation_retry: {
+      enabled: !(isSeedreamProvider(provider) || provider.transport === TRANSPORT_SEEDREAM) && retry.enabled,
+      retries: (isSeedreamProvider(provider) || provider.transport === TRANSPORT_SEEDREAM) ? 0 : retry.retries,
+    },
     complexity: { setting: imageComplexitySetting(provider.config), applied: complexityForProvider(provider) },
     output_dir: finalOutputRoot({}, provider),
     cache_dir: transportOutputRoot({}, provider),
     task_dir: taskStoreRoot(),
     timeout_seconds: timeoutSeconds(provider.raw.timeout),
-    ...(provider.transport === TRANSPORT_OPENAI_IMAGES
+    ...(isOpenAiCompatibleImageProvider(provider)
       ? {
-          ...(!isGptImageProvider(provider)
+          ...(!usesGptImageControls(provider)
             ? {
                 response_format:
                   provider.raw.response_format ??
@@ -4239,13 +4283,14 @@ async function providerStatus(requestedProvider) {
           async_mode: provider.asyncMode,
         }
       : {}),
-    ...(provider.asyncMode ? { remote_async: { status_path: provider.midjourney || isSeedreamProvider(provider) ? "/v1/tasks/{task_id}" : "/images/tasks/{task_id}" } } : {}),
+    ...(provider.asyncMode ? { remote_async: { status_path: provider.midjourney ? "/v1/tasks/{task_id}" : "/images/tasks/{task_id}" } } : {}),
     ...(isSeedreamProvider(provider) ? { seedream: { ...seedreamModelCapability(provider),
       defaults: { resolution: "2K", output_format: "png", watermark: false, background: "opaque", prompt_optimization: "standard" },
       transparent_background: seedreamModelCapability(provider).canonicalModel === "seedream-5.5" ? "text-or-image" : "single-alpha-reference-platform-validated",
-      response_carriers: provider.transport === "seedream-ark" ? ["url", "b64_json"] : ["url"],
-      reference_inputs: provider.transport === "seedream-seedrouter" ? "public_url_only" : "data_uri",
-      async_mode: provider.asyncMode } } : {}),
+      response_carriers: ["url", "b64_json"],
+      reference_inputs: "data_uri",
+      api_root: provider.transport === "seedream-ark" ? "/api/v3" : "/v1",
+      async_mode: false } } : {}),
     ...(provider.midjourney ? { midjourney: { ...provider.midjourney, prompt_only_controls: true, native_dimensions: true } } : {}),
   };
   return status;

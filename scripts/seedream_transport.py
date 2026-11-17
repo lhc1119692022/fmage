@@ -1,5 +1,17 @@
 #!/usr/bin/env python3
-"""Seedream platform contracts: one submission, durable task identity and layer assets."""
+"""Seedream image generation through the Volcengine Ark image API contract.
+
+Two transports cover one protocol. Both send the same official request body to
+POST {base}{api_root}/images/generations and read image rows from the response's
+data list; they differ only in the API root the service serves it under:
+seedream-ark uses Ark's /api/v3, seedream-compat uses /v1 for third-party
+services implementing the same contract.
+
+The configured model ID is sent verbatim. Its Seedream identity comes from the ID
+itself or, for opaque Ark endpoint IDs and aliases, from the model the platform
+reports; never from a separate user setting. Generation is synchronous: there is
+no task polling, so an asynchronous acceptance is reported, never resubmitted.
+"""
 from __future__ import annotations
 
 import argparse
@@ -19,17 +31,20 @@ import urllib.request
 import uuid
 
 from PIL import Image, UnidentifiedImageError
-from seedream_models import SPEC, TRANSPORTS, model_capability, resolve_canvas
+from seedream_models import (
+    DEFAULT_TRANSPORT, SPEC, TRANSPORTS, api_root, model_capability, recognized_family,
+    resolve_canvas,
+)
 from transport_common import (
-    STATUS_QUERY_TIMEOUT_SECONDS, build_prompt_provenance, collect_image_metadata,
-    download_image, read_response_bytes, request_timeout, sanitize_provider_response_metadata,
-    sniff_extension, timeout_seconds, with_request_budget,
+    build_prompt_provenance, collect_image_metadata, download_image, read_response_bytes,
+    request_timeout, sanitize_provider_response_metadata, sniff_extension, timeout_seconds,
+    with_request_budget,
 )
 
-PENDING = {"submitted", "accepted", "queued", "pending", "processing", "running", "in_progress"}
-SUCCESS = {"completed", "success", "succeeded"}
-FAILURE = {"failed", "error", "cancelled", "canceled", "expired"}
 LAYER_KEYS = {"z_index", "name", "description", "bounding_box", "bbox", "background", "size", "output_format", "text_recognition"}
+# Transports that only ever existed as names in older checkpoints stay recoverable.
+LEGACY_TRANSPORT_ROOTS = {"seedream-apimart": "/v1", "seedream-seedrouter": "/v1", "seedream": None}
+UNSUPPORTED_ASYNC_STAGE = "async_task_unsupported"
 
 
 class TransportFailure(RuntimeError):
@@ -40,16 +55,26 @@ class TransportFailure(RuntimeError):
                         "recovery_id": state["recovery_id"], "generation_resubmitted": False}
 
 
-def endpoint(base, transport, suffix):
+def endpoint(base, transport=DEFAULT_TRANSPORT, suffix=""):
+    """Resolve the URL a transport posts to.
+
+    The API root is fixed per transport exactly as the OpenAI and Gemini transports
+    fix /v1 and /v1beta: a base URL naming that root is kept, a bare origin gets it
+    appended. Naming a different root is a different protocol, so it is rejected
+    instead of being silently corrected.
+    """
+    root = api_root(transport)
     parsed = urllib.parse.urlsplit(base.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.netloc or parsed.query or parsed.fragment:
         raise ValueError("Seedream base_url must be HTTP(S) without query or fragment.")
     path = parsed.path.rstrip("/")
-    version = "/api/v3" if transport == "seedream-ark" else "/v1"
-    if not path.endswith(version):
-        if re.search(r"/v[0-9]+(?:beta)?$", path):
-            raise ValueError(f"Seedream transport requires a {version} base URL.")
-        path += version
+    if path.endswith("/images/generations"):
+        raise ValueError("Seedream base_url must be an API root, not a full /images/generations endpoint.")
+    if not path.endswith(root):
+        if re.search(r"/v[0-9]+(?:beta)?$", path, re.IGNORECASE) or re.search(r"/api/v[0-9]+$", path, re.IGNORECASE) or path.endswith("/api"):
+            raise ValueError(f"{transport} requires a {root} base URL; the configured base_url names a "
+                             "different API root. Use the transport that serves that root.")
+        path += root
     return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, path + suffix, "", ""))
 
 
@@ -70,7 +95,8 @@ def reference_bytes(value, timeout):
 
 
 def inspect_reference(data, decompose, family):
-    if len(data) > SPEC["reference_constraints"]["max_bytes"]:
+    limits = SPEC["reference_constraints"]
+    if len(data) > limits["max_bytes"]:
         raise ValueError("Seedream reference exceeds 30 MiB.")
     dimensions = None
     try:
@@ -85,17 +111,19 @@ def inspect_reference(data, decompose, family):
             raise ValueError("Unsupported or invalid Seedream reference image.") from None
     if fmt == "jpg":
         fmt = "jpeg"
-    if fmt not in SPEC["reference_constraints"]["formats"]:
+    if fmt not in limits["formats"]:
         raise ValueError(f"Unsupported Seedream reference format: {fmt}.")
     if decompose and fmt not in {"png", "jpeg"}:
         raise ValueError("Seedream decomposition requires one PNG or JPEG reference.")
     if dimensions:
         width, height = dimensions
-        if width * height > 36000000:
+        if width * height > limits["max_pixels"]:
             raise ValueError("Seedream reference exceeds 36 million pixels.")
-        if decompose and width * height < 262144:
+        if decompose and width * height < limits["decomposition_min_pixels"]:
             raise ValueError("Seedream decomposition reference requires at least 262144 pixels.")
-        if family == "seedream-5.0-pro" and (min(width, height) < 15 or not 1 / 16 <= width / height <= 16):
+        # The edge and aspect rule is the documented 5.0 Pro reference constraint; an
+        # unrecognized endpoint must not inherit a rule from a version we only guessed.
+        if family == "seedream-5.0-pro" and (min(width, height) < limits["min_edge"] or not 1 / 16 <= width / height <= 16):
             raise ValueError("Seedream Pro reference must have edges >14 and an aspect within 1:16..16:1.")
     return fmt
 
@@ -105,14 +133,10 @@ def reference_values(args, family):
     decompose = args.command == "decompose"
     if (args.command == "edit" and not references) or (decompose and len(references) != 1):
         raise ValueError("Editing requires references; decomposition requires exactly one image.")
-    if len(references) > 10:
+    if len(references) > SPEC["unknown_model"]["max_reference_images"]:
         raise ValueError("Seedream accepts at most 10 reference images.")
     if args.primary_image_index < 0 or (args.primary_image_index and args.primary_image_index >= len(references)):
         raise ValueError("primary_image_index is outside the reference image list.")
-    if args.transport == "seedream-seedrouter":
-        if args.flatten_markup or any(not public_url(value) for value in references):
-            raise ValueError("SeedRouter accepts public reference URLs only, not Data URI/local files or flattened annotations. No upload was performed.")
-        return references
     values = []
     for index, value in enumerate(references):
         data = reference_bytes(value, args.timeout)
@@ -132,11 +156,12 @@ def reference_values(args, family):
 
 def safe_request(payload):
     return {key: ([f"[reference {index + 1}]" for index in range(len(value))] if isinstance(value, list) else "[reference 1]")
-            if key in {"image", "image_urls"} else value for key, value in payload.items()}
+            if key == "image" else value for key, value in payload.items()}
 
 
 def build_payload(args):
-    capability = model_capability(args.model, args.model_family, args.transport)
+    capability = model_capability(args.model)
+    family = capability["canonical_model"]
     decompose = args.command == "decompose"
     prompt = Path(args.prompt_file).read_text(encoding="utf-8") if args.prompt_file else args.prompt
     if not decompose and (not isinstance(prompt, str) or not prompt.strip()):
@@ -145,57 +170,55 @@ def build_payload(args):
         raise ValueError("Seedream output_format must be png or jpeg.")
     if decompose and args.output_format != "png":
         raise ValueError("Decomposition uses PNG to preserve layer alpha.")
-    if args.response_format != "url" and args.transport != "seedream-ark":
-        raise ValueError("This Seedream relay returns URLs only; response_format is a carrier, not output encoding.")
-    if not decompose and (args.max_images is not None or args.text_recognition):
+    layer_options = args.max_images is not None or bool(args.text_recognition)
+    if not decompose and layer_options:
         raise ValueError("Layer controls require decomposition.")
-    if (args.max_images is not None or args.text_recognition) and not capability["text_recognition"]:
-        raise ValueError("max_images and text_recognition are available only for Seedream 5.5 decomposition.")
-    canvas = resolve_canvas(args.size, args.aspect, args.resolution, args.transport, decompose, prompt or "")
+    if layer_options and capability["text_recognition"] is False:
+        raise ValueError(f"max_images and text_recognition are Seedream 5.5 controls; {capability['display_name']} does not accept them.")
+    canvas = resolve_canvas(args.size, args.aspect, args.resolution, decompose, prompt or "")
     payload = {"model": args.model, **canvas["payload"], "output_format": args.output_format,
-               "watermark": False, "optimize_prompt_options": {"mode": "standard"}}
-    if not decompose and args.background == "transparent":
-        if payload["output_format"] == "jpeg":
-            payload["output_format"] = "png"
-            canvas.setdefault("warnings", []).append('Mapped output_format="jpeg" to "png" because Seedream transparency requires PNG.')
+               "response_format": args.response_format, "watermark": False,
+               "optimize_prompt_options": {"mode": "standard"}}
     if prompt:
         payload["prompt"] = prompt
-    if args.transport == "seedream-ark":
-        payload["response_format"] = args.response_format
-        if not decompose:
-            payload["background"] = args.background
-    else:
-        if not decompose:
-            payload["background"] = args.background
-        if args.transport == "seedream-apimart":
-            payload["n"] = 1
     if decompose:
         payload["layer_decomposition"] = True
-        if capability["text_recognition"]:
-            maximum = args.max_images if args.max_images is not None else 30
+        # 5.5 always states its limit; an unrecognized endpoint forwards the controls
+        # only when requested, so a 5.0 Pro endpoint behind an opaque ID still works.
+        if family == "seedream-5.5" or (family is None and layer_options):
+            maximum = args.max_images if args.max_images is not None else capability["default_decomposition_images"]
             if not 2 <= maximum <= 100:
                 raise ValueError("max_images must be between 2 and 100, including the base.")
             payload["layer_decomposition_options"] = {"max_images": maximum, "text_recognition": bool(args.text_recognition)}
-    values = reference_values(args, capability["canonical_model"])
+    else:
+        payload["background"] = args.background
+        if args.background == "transparent" and payload["output_format"] == "jpeg":
+            payload["output_format"] = "png"
+            canvas.setdefault("warnings", []).append('Mapped output_format="jpeg" to "png" because Seedream transparency requires PNG.')
+    values = reference_values(args, family)
     if values:
-        payload["image_urls" if args.transport == "seedream-apimart" else "image"] = (
-            values if args.transport == "seedream-apimart" or len(values) > 1 else values[0])
+        payload["image"] = values if len(values) > 1 else values[0]
     return payload, canvas, capability
 
 
-def http_json(url, key, payload=None):
-    headers = {"Authorization": f"Bearer {key}", "Accept": "application/json", "User-Agent": "fmage-seedream/1.0"}
-    data = None
-    if payload is not None:
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    request = urllib.request.Request(url, data=data, headers=headers, method="POST" if payload is not None else "GET")
+def decomposition_limit(payload, capability):
+    options = payload.get("layer_decomposition_options")
+    return options["max_images"] if options else capability["max_decomposition_images"]
+
+
+def http_json(url, key, payload):
+    headers = {"Authorization": f"Bearer {key}", "Accept": "application/json", "Content-Type": "application/json",
+               "User-Agent": "fmage-seedream/1.0"}
+    request = urllib.request.Request(url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                                     headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=request_timeout(None if payload is not None else STATUS_QUERY_TIMEOUT_SECONDS)) as response:
+        with urllib.request.urlopen(request, timeout=request_timeout(None)) as response:
             result = json.loads(read_response_bytes(response))
     except urllib.error.HTTPError as error:
         # Provider errors can echo submitted image bytes and signed URLs; keep status only.
-        failure = RuntimeError(f"Seedream HTTP {error.code}; inspect the provider task log for details.")
+        hint = (f" No Seedream images API answered at {url}; base_url must be the official Ark address "
+                "or a service implementing the same /images/generations contract.") if error.code in {404, 405} else ""
+        failure = RuntimeError(f"Seedream HTTP {error.code}; inspect the provider log for details.{hint}")
         failure.submission_rejected = 400 <= error.code < 500
         raise failure from error
     if not isinstance(result, dict):
@@ -203,39 +226,25 @@ def http_json(url, key, payload=None):
     return result
 
 
-def task_body(response):
-    return response["data"] if isinstance(response.get("data"), dict) else response
-
-
-def response_rows(response, transport):
-    body = task_body(response)
-    if transport == "seedream-apimart":
-        images = body.get("result", {}).get("images", [])
-        rows = []
-        if not isinstance(images, list):
-            raise ValueError("Invalid APIMart result images.")
-        for image in images:
-            if not isinstance(image, dict):
-                raise ValueError("Invalid APIMart result image group.")
-            urls = image.get("url", [])
-            urls = [urls] if isinstance(urls, str) else urls
-            if not isinstance(urls, list):
-                raise ValueError("Invalid APIMart URL list.")
-            for index, url in enumerate(urls):
-                row = {"url": url}
-                for field, name in [("layers", None), ("sizes", "size"), ("output_formats", "output_format"), ("backgrounds", "background")]:
-                    entries = image.get(field)
-                    if isinstance(entries, list) and len(entries) == len(urls):
-                        if name:
-                            row[name] = entries[index]
-                        elif isinstance(entries[index], dict):
-                            row.update({k: v for k, v in entries[index].items() if k in LAYER_KEYS})
-                rows.append(row)
-        return rows
-    rows = body.get("output", {}).get("data", []) if transport == "seedream-seedrouter" else response.get("data", [])
+def response_rows(response):
+    rows = response.get("data", [])
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise ValueError("Invalid Seedream image data list.")
     return rows
+
+
+def async_task_id(response):
+    """Task ID of an asynchronous task envelope; None when the response carries images."""
+    data = response.get("data")
+    bodies = [response, *(data if isinstance(data, list) else [data])]
+    bodies = [body for body in bodies if isinstance(body, dict)]
+    if any(body.get("url") or body.get("b64_json") for body in bodies):
+        return None
+    for body in bodies:
+        task = body.get("task_id") or (body.get("id") if body.get("status") is not None else None)
+        if isinstance(task, (str, int)) and str(task):
+            return str(task)
+    return None
 
 
 def write_checkpoint(path, state, stage, **changes):
@@ -243,34 +252,19 @@ def write_checkpoint(path, state, stage, **changes):
     path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def await_result(response, args, key, checkpoint, state):
-    if args.transport == "seedream-ark":
-        if response.get("error"):
-            raise RuntimeError("Seedream Ark rejected the generation; inspect the provider log.")
-        return response
-    while True:
-        body = task_body(response)
-        # Submission uses an array wrapper at APIMart, unlike task queries.
-        if isinstance(response.get("data"), list) and response["data"]:
-            body = response["data"][0]
-        task_id = str(body.get("task_id") or body.get("id") or state.get("remote_task_id") or "")
-        if state.get("remote_task_id") and task_id != state["remote_task_id"]:
-            raise ValueError("Seedream task ID changed during retrieval.")
-        status = str(body.get("status") or "").lower()
-        write_checkpoint(checkpoint, state, "waiting", remote_task_id=task_id or None, remote_status=status or "unknown")
-        if status in FAILURE or response.get("error") or body.get("error"):
-            raise RuntimeError(f"Seedream task failed ({status or 'error'}); inspect the provider task log.")
-        if status in SUCCESS:
-            return response
-        if not task_id:
-            raise RuntimeError("Seedream response has no task ID. Submission state is unknown; do not resubmit.")
-        if status and status not in PENDING:
-            raise RuntimeError(f"Unsupported Seedream task status: {status}")
-        # Read immediately after acceptance; sleep only between subsequent reads.
-        if state.get("remote_poll_count", 0):
-            time.sleep(request_timeout(10 if args.transport == "seedream-seedrouter" else 3))
-        response = http_json(endpoint(args.base_url, args.transport, "/tasks/" + urllib.parse.quote(task_id, safe="")), key)
-        state["remote_poll_count"] = state.get("remote_poll_count", 0) + 1
+def check_response(response, checkpoint, state):
+    if response.get("error"):
+        raise RuntimeError("Seedream rejected the generation; inspect the provider log.")
+    task = async_task_id(response)
+    if task:
+        # Accepted but asynchronous: polling is outside the official contract, and
+        # submitting again would pay twice, so record the task and stop.
+        write_checkpoint(checkpoint, state, UNSUPPORTED_ASYNC_STAGE, remote_task_id=task)
+        raise RuntimeError(
+            f"The service accepted the request as asynchronous task {task} instead of returning official "
+            "synchronous Seedream image data. Fmage follows the official Volcengine Ark image API only; use "
+            "the official Ark address or a service implementing the same synchronous contract. Not resubmitted.")
+    return response
 
 
 def save_bytes(data, root, index):
@@ -293,32 +287,59 @@ def save_bytes(data, root, index):
 
 
 def finish(args, response, checkpoint, state):
-    rows = response_rows(response, args.transport) if response is not None else state.get("result_rows", [])
+    rows = response_rows(response) if response is not None else state.get("result_rows", [])
     if not rows:
         raise RuntimeError("Seedream completed without image data.")
-    if not state.get("request") and (len(rows) > 1 or any("z_index" in row for row in rows)):
-        state["command"] = "decompose"
-        state["max_images"] = 100 if args.transport == "seedream-apimart" else 17
-    if not state.get("request") and response:
-        returned_model = task_body(response).get("model") or response.get("model")
-        if isinstance(returned_model, str) and returned_model:
-            state["model"] = returned_model
+    reported = response.get("model") if response is not None else None
+    if isinstance(reported, str) and reported.strip():
+        state["reported_model"] = reported
+        # An opaque endpoint ID learns its identity from the model the platform ran.
+        if not state.get("model_family"):
+            state["model_family"] = recognized_family(reported)
+            state["model_family_source"] = "response" if state["model_family"] else None
     decompose = state["command"] == "decompose"
-    maximum = state.get("max_images", 17) if decompose else 1
+    if not state.get("request") and not decompose and (len(rows) > 1 or any("z_index" in row for row in rows)):
+        # A checkpoint written before the transports were unified may predate the
+        # persisted request; several layered rows prove what the command was.
+        state["command"] = "decompose"
+        decompose = True
+        state.setdefault("max_images", SPEC["models"].get(state.get("model_family") or "", SPEC["unknown_model"])["max_decomposition_images"])
+    maximum = 1
+    if decompose:
+        family_limit = SPEC["models"].get(state.get("model_family") or "", SPEC["unknown_model"])["max_decomposition_images"]
+        maximum = min(state.get("max_images") or family_limit, family_limit)
     if len(rows) > maximum:
         raise RuntimeError("Seedream returned more images than the requested contract permits.")
-    # Persist URL results before any CDN call so delivery can resume without generation.
-    durable_rows = [{key: value for key, value in row.items() if key != "b64_json"} for row in rows]
-    write_checkpoint(checkpoint, state, "downloading", result_rows=durable_rows)
+    # Persist received bytes and URLs before delivery, so saving or CDN failures
+    # can resume locally without a second billable generation. Provider-supplied
+    # rows must never be allowed to name a local file.
+    if response is not None:
+        durable_rows = []
+        for index, row in enumerate(rows):
+            durable = {key: value for key, value in row.items() if key not in {"b64_json", "local_image"}}
+            if row.get("b64_json"):
+                cached = checkpoint.parent / f"response-{index}.image"
+                cached.write_bytes(base64.b64decode(row["b64_json"], validate=True))
+                durable["local_image"] = cached.name
+            durable_rows.append(durable)
+        rows = durable_rows
+    write_checkpoint(checkpoint, state, "downloading", result_rows=rows)
+    saved = state.setdefault("saved_images", {})
     images, layers = [], []
     output_warnings = []
     for index, row in enumerate(rows):
-        if row.get("b64_json"):
-            data = base64.b64decode(row["b64_json"], validate=True)
+        previous = Path(saved[str(index)]) if saved.get(str(index)) else None
+        if previous and previous.is_file():
+            data = previous.read_bytes()
+        elif row.get("local_image"):
+            cached = (checkpoint.parent / row["local_image"]).resolve()
+            if cached.parent != checkpoint.parent.resolve():
+                raise ValueError("Seedream cached image must stay within its checkpoint directory.")
+            data = cached.read_bytes()
         elif public_url(str(row.get("url", ""))):
             data = download_image(row["url"], args.timeout, user_agent="fmage-seedream/1.0")
         else:
-            raise ValueError("Seedream result has neither a valid image URL nor base64 image bytes.")
+            raise ValueError("Seedream result has neither a valid image URL nor cached image bytes.")
         with Image.open(io.BytesIO(data)) as image:
             if image.format not in {"PNG", "JPEG"}:
                 raise ValueError("Seedream returned an unexpected output format.")
@@ -333,17 +354,20 @@ def finish(args, response, checkpoint, state):
                 if image.size != tuple(map(int, requested_pixels.split("x"))):
                     output_warnings.append(f"Provider returned {image.width}x{image.height} instead of requested {requested_pixels}.")
             image.verify()
-        path = save_bytes(data, checkpoint.parent, index)
+        path = previous if previous and previous.is_file() else save_bytes(data, checkpoint.parent, index)
+        saved[str(index)] = str(path.resolve())
+        write_checkpoint(checkpoint, state, "downloading")
         images.append(path)
         if decompose:
             layers.append({"path": str(path), "role": "base" if index == 0 else "layer",
                            **{key: value for key, value in row.items() if key in LAYER_KEYS}})
     result = {"transport": args.transport, "model": state["model"], "command": state["command"],
+              "model_family": state.get("model_family"), "model_family_source": state.get("model_family_source"),
+              "reported_model": state.get("reported_model"),
               "request": state.get("request", {}), "images": [str(path) for path in images],
               "image_metadata": collect_image_metadata(images), "image_count": len(images),
-              "status": "completed", "async_mode": args.transport != "seedream-ark",
-              **state.get("canvas", {}), "remote_task_id": state.get("remote_task_id"),
-              "remote_status": "completed", "remote_poll_count": state.get("remote_poll_count", 0),
+              "status": "completed", "async_mode": False,
+              **state.get("canvas", {}), "remote_task_id": None, "remote_status": "completed",
               "checkpoint": str(checkpoint.resolve()), "recovery_id": state["recovery_id"],
               "generation_resubmitted": False, "prompt_provenance": build_prompt_provenance(state.get("request", {}).get("prompt")),
               "provider_response_metadata": sanitize_provider_response_metadata(response) if response else {}}
@@ -360,69 +384,74 @@ def finish(args, response, checkpoint, state):
 
 
 def recovery_state(args, key):
+    """Find the local checkpoint named by recovery_id; Ark has no remote task query."""
     root = Path(args.output_dir)
     matches = []
     for candidate in root.rglob("remote-task.json") if root.exists() else []:
-        state = json.loads(candidate.read_text(encoding="utf-8"))
-        if state.get("transport") == args.transport and args.remote_task_id in {state.get("remote_task_id"), state.get("recovery_id")}:
+        try:
+            state = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if state.get("transport") in {*TRANSPORTS, *LEGACY_TRANSPORT_ROOTS} and args.remote_task_id in {state.get("recovery_id"), state.get("remote_task_id")}:
             matches.append((candidate.stat().st_mtime, candidate, state))
-    if matches:
-        _, path, state = max(matches, key=lambda item: item[0])
-        if state["base_url"] != endpoint(args.base_url, args.transport, "") or state["credential_fingerprint"] != hashlib.sha256(key.encode()).hexdigest():
-            raise ValueError("Seedream recovery requires the original service URL and submission API key.")
-        return path, state
-    if args.transport == "seedream-ark":
-        raise ValueError("Ark has no remote task query contract; a matching local recovery_id checkpoint is required.")
-    # Explicit remote retrieval is GET-only even when no local checkpoint survives.
-    return None, {"model": args.model, "command": "edit", "request": {}, "remote_task_id": args.remote_task_id,
-                  "canvas": {"requested_size": None, "requested_resolution": None, "warnings": []}}
+    if not matches:
+        raise ValueError("Seedream has no remote task query; a matching local recovery_id checkpoint is required.")
+    expected = endpoint(args.base_url, args.transport)
+    fingerprint = hashlib.sha256(key.encode()).hexdigest()
+    matches = [item for item in matches if item[2].get("base_url") == expected and
+               item[2].get("credential_fingerprint") == fingerprint]
+    if not matches:
+        raise ValueError("Seedream recovery requires the original service URL and submission API key.")
+    _, path, state = max(matches, key=lambda item: item[0])
+    if not state.get("result_rows"):
+        raise ValueError(f"Checkpoint {state['recovery_id']} (stage {state.get('stage')}) holds no returned image data to "
+                         "download. Seedream results cannot be queried later; do not resubmit automatically.")
+    return path, state
 
 
 @with_request_budget
 def run(args):
     recovering = args.command == "recover"
     payload, canvas, capability = (None, {}, None) if recovering else build_payload(args)
-    endpoint(args.base_url, args.transport, "")
+    generation_url = endpoint(args.base_url, args.transport, "/images/generations")
     if args.dry_run:
         if recovering:
-            model_capability(args.model, args.model_family, args.transport)
+            model_capability(args.model)
         return {"dry_run": True, "transport": args.transport, "model": args.model,
-                "command": args.command, "method": "GET" if recovering else "POST",
-                "endpoint": endpoint(args.base_url, args.transport, "/tasks/" + urllib.parse.quote(args.remote_task_id or "", safe="")) if recovering else endpoint(args.base_url, args.transport, "/images/generations"),
+                "command": args.command, "method": "LOCAL" if recovering else "POST",
+                "endpoint": None if recovering else generation_url,
+                "model_family": None if recovering else capability["canonical_model"],
                 "request": safe_request(payload) if payload else None, **{k: v for k, v in canvas.items() if k != "payload"},
-                "generation_resubmitted": False, "async_mode": args.transport != "seedream-ark"}
+                "generation_resubmitted": False, "async_mode": False}
     key = os.environ.get(args.api_key_env, "").strip()
     if not key:
         raise ValueError("Missing Seedream provider API key.")
-    checkpoint, state = recovery_state(args, key) if recovering else (None, {
-        "model": args.model, "model_family": capability["canonical_model"], "command": args.command,
-        "request": safe_request(payload), "canvas": canvas,
-        "max_images": (args.max_images or capability.get("default_decomposition_images", 17)) if args.command == "decompose" else 1})
-    if checkpoint is None:
+    if recovering:
+        checkpoint, state = recovery_state(args, key)
+    else:
         root = Path(args.output_dir) / ("seedream-" + uuid.uuid4().hex)
         root.mkdir(parents=True, exist_ok=False)
         checkpoint = root / "remote-task.json"
-        state.update(transport=args.transport, recovery_id=root.name, base_url=endpoint(args.base_url, args.transport, ""),
-                     credential_fingerprint=hashlib.sha256(key.encode()).hexdigest())
+        family = capability["canonical_model"]
+        state = {"transport": args.transport, "model": args.model, "model_family": family,
+                 "model_family_source": "model_id" if family else None, "command": args.command,
+                 "request": safe_request(payload), "canvas": canvas,
+                 "max_images": decomposition_limit(payload, capability) if args.command == "decompose" else 1,
+                 "recovery_id": root.name, "base_url": endpoint(args.base_url, args.transport),
+                 "credential_fingerprint": hashlib.sha256(key.encode()).hexdigest()}
     state.pop("error", None)
-    write_checkpoint(checkpoint, state, "querying" if recovering else "submitting")
+    write_checkpoint(checkpoint, state, "recovering" if recovering else "submitting")
     try:
-        if recovering and state.get("result_rows"):
-            return finish(args, None, checkpoint, state)
         if recovering:
-            if args.transport == "seedream-ark" or not state.get("remote_task_id"):
-                raise ValueError("This checkpoint has no recoverable remote task or result URL. Do not resubmit automatically.")
-            url = endpoint(args.base_url, args.transport, "/tasks/" + urllib.parse.quote(state["remote_task_id"], safe=""))
-            response = http_json(url, key)
-        else:
-            response = http_json(endpoint(args.base_url, args.transport, "/images/generations"), key, payload)
-        response = await_result(response, args, key, checkpoint, state)
+            return finish(args, None, checkpoint, state)
+        response = check_response(http_json(generation_url, key, payload), checkpoint, state)
         return finish(args, response, checkpoint, state)
     except Exception as error:
         previous = state["stage"]
         stage = ("submission_failed" if previous == "submitting" and getattr(error, "submission_rejected", False) else
                  "submission_uncertain" if previous == "submitting" else
-                 "download_failed" if previous == "downloading" else "query_failed")
+                 "download_failed" if previous == "downloading" else
+                 previous if previous == UNSUPPORTED_ASYNC_STAGE else "recovery_failed")
         detail = str(error).replace(key, "[redacted]")
         detail = re.sub(r"data:image/[^\s\"']+", "[image data redacted]", detail)
         write_checkpoint(checkpoint, state, stage, error=detail)
@@ -432,10 +461,9 @@ def run(args):
 def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=["generate", "edit", "decompose", "recover"])
-    parser.add_argument("--transport", choices=TRANSPORTS, required=True)
+    parser.add_argument("--transport", choices=TRANSPORTS, default=DEFAULT_TRANSPORT)
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--model", required=True)
-    parser.add_argument("--model-family")
     parser.add_argument("--api-key-env", default="FMAGE_ACTIVE_API_KEY")
     parser.add_argument("--prompt")
     parser.add_argument("--prompt-file")
@@ -451,7 +479,7 @@ def build_parser():
     parser.add_argument("--text-recognition", action="store_true")
     parser.add_argument("--flatten-markup")
     parser.add_argument("--output-dir", required=True)
-    parser.add_argument("--remote-task-id")
+    parser.add_argument("--remote-task-id", help="Local recovery_id (or recorded task ID) of an earlier checkpoint.")
     parser.add_argument("--timeout", type=timeout_seconds)
     parser.add_argument("--dry-run", action="store_true")
     return parser
@@ -461,7 +489,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         if args.command == "recover" and not args.remote_task_id:
-            raise ValueError("Recovery requires the full existing task ID or local recovery_id.")
+            raise ValueError("Recovery requires the local recovery_id of an earlier Seedream request.")
         result = run(args)
     except Exception as error:
         if getattr(error, "context", None):

@@ -213,8 +213,7 @@ window.__ModuleLoader__.load({
       complexityHint: '仅对 gpt-image-2.6 系列模型生效，生成与编辑都会发送；2.5 及更早模型永不发送。False 表示不发送，由官方默认按 high 处理。',
       add: '添加提供商', addWorkflow: '添加工作流',
       name: '名称', transport: 'Transport', baseUrl: 'Base URL', model: 'Model', apiKey: 'API Key',
-      modelFamily: 'Seedream 模型身份（可选）',
-      modelFamilyHint: '仅用于自定义模型别名或火山 ep endpoint 的能力识别，不改变实际发送的 Model。留空按严格模型 ID 识别；不将 Lite/Flash 识别为 Pro。5.5 仅支持 APIMart。',
+      legacySeedream: '旧 Seedream 接口已停用。请先确认服务支持同步 Ark 请求与图片响应，再选择对应的 Transport。',
       enable: '启用 {name}', remove: '移除', show: '显示密钥', hide: '隐藏密钥',
       pill: '生图', pillTitle: '生图提供商', pillKeySet: 'Key 已配置', pillKeyMissing: '未配置 Key',
       pillSwitchFailed: '切换失败',
@@ -285,8 +284,7 @@ window.__ModuleLoader__.load({
       complexityHint: 'Applies only to gpt-image-2.6 series models, on both generation and edits; never sent to 2.5 or earlier. False omits the field, so the API default (high) applies.',
       add: 'Add provider', addWorkflow: 'Add workflow',
       name: 'Name', transport: 'Transport', baseUrl: 'Base URL', model: 'Model', apiKey: 'API key',
-      modelFamily: 'Seedream model identity (optional)',
-      modelFamilyHint: 'Identifies capabilities for custom aliases or Ark ep endpoints without changing the wire model. Leave empty for strict model-ID recognition; Lite/Flash are not Pro. 5.5 requires APIMart.',
+      legacySeedream: 'Legacy Seedream transport is disabled. Verify synchronous Ark requests and image responses before choosing a transport.',
       enable: 'Enable {name}', remove: 'Remove', show: 'Show key', hide: 'Hide key',
       pill: 'Image', pillTitle: 'Image provider', pillKeySet: 'Key configured', pillKeyMissing: 'No key',
       pillSwitchFailed: 'Switch failed',
@@ -383,7 +381,7 @@ window.__ModuleLoader__.load({
     }
 
     let uid = 0;
-    const SEEDREAM_TRANSPORTS = ['seedream-ark', 'seedream-apimart', 'seedream-seedrouter'];
+    const SEEDREAM_TRANSPORTS = ['seedream'];
     const isSeedreamTransport = transport => SEEDREAM_TRANSPORTS.includes(transport);
     const key = () => `row-${++uid}`;
     // Editable draft rows; `from` remembers the stored name so renames keep unshown fields.
@@ -416,7 +414,7 @@ window.__ModuleLoader__.load({
       const secret = row => row.api_key === undefined ? {} : { api_key: row.api_key };
       return {
         providers: draft.providers.map(p => ({ name: p.name, from: p.from, enabled: p.enabled, transport: p.transport, base_url: p.base_url, model: p.model,
-          ...(isSeedreamTransport(p.transport) ? { model_family: p.model_family ?? '' } : {}), ...secret(p) })),
+          ...secret(p) })),
         workflow_connections: draft.connections.map(c => ({ name: c.name, from: c.from, base_url: c.base_url, ...secret(c) })),
         workflows: draft.workflows.map(w => {
           let inputs;
@@ -486,8 +484,8 @@ window.__ModuleLoader__.load({
 
     const Field = ({ id, label, wide, children }) => h('div', { className: wide ? 'fmg-field fmg-wide' : 'fmg-field' },
       h('label', { htmlFor: id }, label), children);
-    const Select = ({ id, value, options, onChange }) => h('select', { id, value, onChange: e => onChange(e.target.value) },
-      (options.includes(value) ? options : [value, ...options]).map(o => h('option', { key: o, value: o }, o || '—')));
+    const Select = ({ id, value, options, onChange, retired = false }) => h('select', { id, value, onChange: e => onChange(e.target.value) },
+      (options.includes(value) ? options : [value, ...options]).map(o => h('option', { key: o, value: o, disabled: retired && o === value && !options.includes(o) }, o || '—')));
 
     /** Drag handle: the only draggable node, so text inside the card stays selectable. */
     function CardHandle({ t, id, onDragStart, onDragEnd }) {
@@ -559,7 +557,8 @@ window.__ModuleLoader__.load({
           h(Switch, { checked: row.enabled, label: t('enable', { name: row.name }), onChange: enabled => update({ enabled }) })),
         open ? h('div', { className: 'fmg-fields' },
           Field({ id: f('name'), label: t('name'), children: h('input', { id: f('name'), value: row.name, onChange: e => update({ name: e.target.value }) }) }),
-          Field({ id: f('transport'), label: t('transport'), children: h(Select, { id: f('transport'), value: row.transport, options: transports, onChange: transport => update({ transport }) }) }),
+          Field({ id: f('transport'), label: t('transport'), children: h(Select, { id: f('transport'), value: row.transport, options: transports, retired: true, onChange: transport => update({ transport }) }) }),
+          row.transport && !transports.includes(row.transport) ? h('p', { className: 'fmg-hint fmg-error', role: 'alert' }, t('legacySeedream')) : null,
           Field({ id: f('base'), label: t('baseUrl'), wide: true, children: h('input', { id: f('base'), value: row.base_url, spellCheck: false, onChange: e => update({ base_url: e.target.value }) }) }),
           // Credentials come before the model so the form follows the order the
           // upstream call needs: a URL and a key are what make fetching possible.
@@ -573,9 +572,7 @@ window.__ModuleLoader__.load({
             currentModels?.items && !currentModels.items.length ? h('p', { className: 'fmg-hint' }, t('noModels')) : null,
             models,
             models ? h('p', { className: 'fmg-hint' }, t('modelsHint')) : null) }),
-          isSeedreamTransport(row.transport) ? Field({ id: f('family'), label: t('modelFamily'), wide: true, children: h(React.Fragment, null,
-            h(Select, { id: f('family'), value: row.model_family ?? '', options: ['', 'seedream-5.0-pro', 'seedream-5.5'], onChange: model_family => update({ model_family }) }),
-            h('p', { className: 'fmg-hint' }, t('modelFamilyHint'))) }) : null) : null,
+          null) : null,
         open ? h('div', { className: 'fmg-actions' },
           h(Button, { size: 'sm', variant: 'ghost', onClick: remove }, t('remove'))) : null);
     }

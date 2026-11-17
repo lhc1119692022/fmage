@@ -8,21 +8,26 @@
   },
   "classification": {
     "flags": "i",
-    "algorithm": "Reject version_extension, conflicting or unsupported version tokens and tiers first. Without an explicit family require identity plus exactly version 5.0 and tier pro, or exactly version 5.5 and no tier. Explicit family accepts opaque aliases/endpoints but cannot contradict any detected version or tier. Preserve the configured wire model verbatim.",
+    "algorithm": "Identity comes from the configured wire model ID, never from a user setting. An ID carrying the doubao/seedream token and a version is classified strictly: exactly version 5.0 with tier pro, or exactly version 5.5 with no tier; any other version, unsupported tier or patch is rejected. IDs without an identifiable version (Ark ep- endpoint, private alias, or unversioned Seedream name) are unrecognized: it is sent unchanged, version-specific controls are forwarded only when requested and validated by the platform, and the model the platform reports in the response then sets the layer limits. Never rewrite the wire ID.",
     "canonical_versions": {"seedream-5.0-pro": ["5", "0"], "seedream-5.5": ["5", "5"]},
     "canonical_tiers": {"seedream-5.0-pro": "pro", "seedream-5.5": null},
     "known_lite_ids": ["doubao-seedream-5-0-260128", "doubao-seedream-5-0-lite-260128"]
   },
-  "models": {
-    "seedream-5.0-pro": {"display_name": "Seedream 5.0 Pro", "transports": ["seedream-ark", "seedream-apimart", "seedream-seedrouter"], "resolutions": ["1K", "1.5K", "2K"], "max_reference_images": 10, "max_decomposition_images": 17, "text_recognition": false},
-    "seedream-5.5": {"display_name": "Seedream 5.5", "transports": ["seedream-apimart"], "resolutions": ["1K", "1.5K", "2K"], "max_reference_images": 10, "max_decomposition_images": 100, "default_decomposition_images": 30, "text_recognition": true}
+  "transports": {
+    "seedream-ark": {"display_name": "Seedream (Volcengine Ark)", "api_root": "/api/v3", "note": "Official Volcengine Ark image API."},
+    "seedream-compat": {"display_name": "Seedream (third-party compatible)", "api_root": "/v1", "note": "A third-party service serving the same /images/generations contract under /v1."}
   },
+  "models": {
+    "seedream-5.0-pro": {"display_name": "Seedream 5.0 Pro", "resolutions": ["1K", "1.5K", "2K"], "max_reference_images": 10, "max_decomposition_images": 17, "text_recognition": false},
+    "seedream-5.5": {"display_name": "Seedream 5.5", "resolutions": ["1K", "1.5K", "2K"], "max_reference_images": 10, "max_decomposition_images": 100, "default_decomposition_images": 30, "text_recognition": true}
+  },
+  "unknown_model": {"display_name": "Unrecognized Seedream endpoint", "resolutions": ["1K", "1.5K", "2K"], "max_reference_images": 10, "max_decomposition_images": 100, "default_decomposition_images": 30, "text_recognition": null, "note": "text_recognition null means platform-validated: 5.5 layer controls are forwarded only when explicitly requested."},
   "defaults": {"resolution": "2K", "output_format": "png", "watermark": false, "background": "opaque", "prompt_optimization": "standard"},
   "pixel_constraints": {"min_pixels": 921600, "max_pixels": 4624220, "min_aspect": 0.0625, "max_aspect": 16},
   "reference_constraints": {"max_bytes": 31457280, "max_pixels": 36000000, "min_edge": 15, "decomposition_min_pixels": 262144, "formats": ["jpeg", "png", "webp", "bmp", "tiff", "gif", "heic", "heif"]},
-  "apimart_aspect_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9", "2:1", "1:2"],
-  "size_table_source": "https://docs.volcengine.com/docs/zh/ark/image-generation-api.md",
-  "size_table_note": "Official 5.0 Pro reference values only, not exact automatic-tier output guarantees. Never convert a tier plus aspect to exact pixels implicitly.",
+  "aspect_ratio_labels": ["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9", "2:1", "1:2"],
+  "size_table_source": "https://docs.volcengine.com/docs/ark/seedream-5-5?lang=zh",
+  "size_table_note": "Official Seedream 5.5 reference values, also shared by 5.0 Pro; not exact automatic-tier output guarantees. Never convert a tier plus aspect to exact pixels implicitly.",
   "size_table": {
     "1K": {"1:1": "1024x1024", "4:3": "1152x864", "3:4": "864x1152", "16:9": "1424x800", "9:16": "800x1424", "3:2": "1248x832", "2:3": "832x1248", "21:9": "1568x672"},
     "1.5K": {"1:1": "1536x1536", "4:3": "1792x1344", "3:4": "1344x1792", "16:9": "2048x1152", "9:16": "1152x2048", "3:2": "1872x1248", "2:3": "1248x1872", "21:9": "2352x1008"},

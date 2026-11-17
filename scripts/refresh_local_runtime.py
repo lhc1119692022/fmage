@@ -255,6 +255,8 @@ def verify_cached_plugin(cache_path: Path) -> None:
         cache_path / "scripts" / "midjourney_transport.py",
         cache_path / "scripts" / "seedream_models.py",
         cache_path / "scripts" / "seedream_transport.py",
+        cache_path / "scripts" / "seedream_images_transport.py",
+        cache_path / "scripts" / "seedream_images_async_transport.py",
         cache_path / "scripts" / "codex_marks.py",
         cache_path / "config" / "midjourney-v8.2-contract.json",
         cache_path / "config" / "gpt-image-model-families.json",

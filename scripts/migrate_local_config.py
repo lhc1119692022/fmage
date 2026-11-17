@@ -32,6 +32,8 @@ GPT_IMAGE_MODEL_PATTERN = re.compile(
 RETRY_DEFAULTS = {"retry_on_failure": False, "retry_count": 2}
 # gpt-image-2.6 complexity switch: false never sends the field.
 GENERATION_DEFAULTS = {"complexity": False}
+LEGACY_SEEDREAM_COMPAT_TRANSPORTS = {"seedream-apimart", "seedream-seedrouter"}
+SEEDREAM_TRANSPORTS = {"seedream-ark", "seedream-compat"}
 
 
 def resolve_config_path(explicit: str | None = None) -> Path:
@@ -67,6 +69,29 @@ def _is_removed_dalle_provider(provider_name: str, provider: dict[str, Any]) -> 
         re.search(r"dall[\s_-]*(?:e|image)", identity)
         or re.search(r"(?:^|[^a-z])de3(?:[^a-z]|$)", identity)
     )
+
+
+def _migrate_seedream_transport(
+    provider: dict[str, Any], provider_name: str, changes: list[str]
+) -> bool:
+    legacy_transport = provider.get("transport")
+    pending_manual_check = False
+    if legacy_transport == "seedream-test":
+        provider["transport"] = "seedream"
+        changes.append(f"{provider_name}: renamed transport seedream-test to seedream; preserved endpoint, model and credentials")
+    elif legacy_transport in LEGACY_SEEDREAM_COMPAT_TRANSPORTS | SEEDREAM_TRANSPORTS:
+        pending_manual_check = True
+        changes.append(
+            f"{provider_name}: WARNING retired {legacy_transport} protocol left unchanged and disabled; "
+            "review endpoint and response format before manually selecting the canonical seedream transport"
+        )
+    if legacy_transport in LEGACY_SEEDREAM_COMPAT_TRANSPORTS | {"seedream", "seedream-test"} | SEEDREAM_TRANSPORTS:
+        if "model_family" in provider:
+            provider.pop("model_family")
+            changes.append(
+                f"{provider_name}: removed model_family; model capabilities are inferred from model ID"
+            )
+    return pending_manual_check
 
 
 def _normalize_legacy_fields(provider: dict[str, Any], provider_name: str, changes: list[str]) -> None:
@@ -114,6 +139,7 @@ def migrate_payload(payload: dict[str, Any]) -> list[str]:
 
     changes: list[str] = []
     removed_provider_names: set[str] = set()
+    disabled_seedream_names: set[str] = set()
     for provider_name, provider in list(providers.items()):
         name = str(provider_name)
         if _is_mapping(provider) and _is_removed_dalle_provider(name, provider):
@@ -127,6 +153,8 @@ def migrate_payload(payload: dict[str, Any]) -> list[str]:
             changes.append(f'removed provider "{name}" with retired transport')
             continue
         if _is_mapping(provider):
+            if _migrate_seedream_transport(provider, name, changes):
+                disabled_seedream_names.add(name)
             _normalize_legacy_fields(provider, name, changes)
 
     if providers.pop("808-MJ", None) is not None:
@@ -137,7 +165,7 @@ def migrate_payload(payload: dict[str, Any]) -> list[str]:
         removed_active = [
             name
             for name in active_providers
-            if name == "808-MJ" or name in removed_provider_names
+            if name == "808-MJ" or name in removed_provider_names or name in disabled_seedream_names
         ]
         if removed_active:
             payload["active_providers"] = [
@@ -146,15 +174,35 @@ def migrate_payload(payload: dict[str, Any]) -> list[str]:
             for name in removed_active:
                 if name == "808-MJ":
                     changes.append('removed "808-MJ" from active_providers')
+                elif name in disabled_seedream_names:
+                    changes.append(f'disabled "{name}" in active_providers pending synchronous API verification')
                 else:
                     changes.append(f'removed "{name}" from active_providers')
     elif "active_providers" in payload:
         raise ValueError('Fmage configuration field "active_providers" must be an array.')
+    elif disabled_seedream_names:
+        # Match configuredActiveProviders in mcp/server.mjs: legacy active_provider,
+        # never every configured provider, determines which entries are enabled.
+        legacy_active = payload.get("active_provider")
+        selected = legacy_active if isinstance(legacy_active, list) else [legacy_active]
+        payload["active_providers"] = [
+            name.strip()
+            for name in selected
+            if isinstance(name, str) and name.strip() and name.strip() not in disabled_seedream_names
+        ]
+        changes.append(
+            "created active_providers from legacy active_provider, excluding unverified Seedream providers"
+        )
 
     active_provider = payload.get("active_provider")
-    if isinstance(active_provider, str) and active_provider in removed_provider_names:
+    if isinstance(active_provider, str) and active_provider in removed_provider_names | disabled_seedream_names:
         payload["active_provider"] = None
         changes.append(f'removed "{active_provider}" from active_provider')
+
+    default_provider = payload.get("default_provider")
+    if isinstance(default_provider, str) and default_provider in disabled_seedream_names:
+        payload["default_provider"] = ""
+        changes.append(f'disabled "{default_provider}" in default_provider pending synchronous API verification')
 
     for name, value in RETRY_DEFAULTS.items():
         if name not in payload:
@@ -168,12 +216,14 @@ def migrate_payload(payload: dict[str, Any]) -> list[str]:
     return changes
 
 
-def migrate_file(path: Path, *, check_only: bool = False) -> list[str]:
+def _migrate_file_report(path: Path, *, check_only: bool = False) -> tuple[list[str], bool]:
+    """Return reported messages and whether any config mutation remains pending."""
     if not path.is_file():
         raise FileNotFoundError(f"Fmage configuration does not exist: {path}")
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not _is_mapping(payload):
         raise ValueError("Fmage configuration must contain a JSON object.")
+    original = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     changes = migrate_payload(payload)
     workflow_defaults = json.loads(
         (PLUGIN_ROOT / "config" / "workflows.example.json").read_text(encoding="utf-8")
@@ -182,11 +232,17 @@ def migrate_file(path: Path, *, check_only: bool = False) -> list[str]:
         if name not in payload:
             payload[name] = value
             changes.append(f"added workflow configuration field: {name}")
-    if changes and not check_only:
+    pending_mutation = json.dumps(payload, ensure_ascii=False, sort_keys=True) != original
+    if not check_only and pending_mutation:
         path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
+    return changes, pending_mutation
+
+
+def migrate_file(path: Path, *, check_only: bool = False) -> list[str]:
+    changes, _ = _migrate_file_report(path, check_only=check_only)
     return changes
 
 
@@ -204,15 +260,20 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     path = resolve_config_path(args.config)
-    changes = migrate_file(path, check_only=args.check)
+    changes, pending_mutation = _migrate_file_report(path, check_only=args.check)
     if not changes:
         print(f"Fmage local config is compatible: {path}")
         return 0
-    action = "would migrate" if args.check else "migrated"
+    if pending_mutation:
+        action = "would migrate" if args.check else "migrated"
+        if any("WARNING" in change for change in changes):
+            action += " (manual Seedream verification required)"
+    else:
+        action = "is compatible; legacy Seedream is disabled pending manual verification"
     print(f"Fmage local config {action}: {path}")
     for change in changes:
         print(f"- {change}")
-    return 1 if args.check else 0
+    return 1 if args.check and pending_mutation else 0
 
 
 if __name__ == "__main__":

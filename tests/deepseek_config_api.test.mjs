@@ -7,7 +7,7 @@ import {
   createConfigApi, maskSecret, ConfigError, registerConfigRoutes,
   CONFIG_ROUTE, REVEAL_ROUTE, MODELS_ROUTE,
   DEFAULT_RETRY_COUNT, MAX_RETRY_COUNT, COMPLEXITY_LEVELS,
-  SEEDREAM_TRANSPORTS, SEEDREAM_MODEL_FAMILIES,
+  SEEDREAM_TRANSPORTS,
 } from '../adapters/deepseek/config-api.mjs';
 import { DEFAULT_RETRY_COUNT as POLICY_DEFAULT_RETRY_COUNT, MAX_RETRY_COUNT as POLICY_MAX_RETRY_COUNT } from '../mcp/retry-policy.mjs';
 
@@ -100,55 +100,72 @@ test('retry settings read, validate and round-trip', async t => {
   await assert.rejects(api.update({ revision: next.revision, changes: { retry_on_failure: 'yes' } }), /must be a boolean/);
 });
 
-test('Seedream transports preserve wire model aliases, family identity, keys and unknown fields', async t => {
+test('canonical Seedream is the only selectable Seedream transport and preserves credentials', async t => {
   const config = base();
-  config.providers.ark = { transport: 'seedream-ark', base_url: 'https://ark.example/api/v3',
+  config.providers.ark = { transport: 'seedream', base_url: 'https://relay.example/v1',
     model: 'ep-20261110-custom', model_family: 'seedream-5.0-pro', api_key: SECRET,
     api_key_env: 'ARK_KEY', extra: { keep: true } };
   const { api, path } = await fixture(t, config);
   const initial = await api.read();
-  for (const transport of SEEDREAM_TRANSPORTS) assert.ok(initial.transports.includes(transport));
-  assert.deepEqual(initial.seedreamModelFamilies, SEEDREAM_MODEL_FAMILIES);
+  assert.deepEqual(SEEDREAM_TRANSPORTS, ['seedream-ark', 'seedream-compat']);
+  assert.ok(initial.transports.includes('seedream'));
+  for (const retired of [...SEEDREAM_TRANSPORTS, 'seedream-test']) {
+    assert.ok(!initial.transports.includes(retired));
+  }
+  assert.ok(!Object.hasOwn(initial, 'seedreamModelFamilies'));
   const ark = initial.providers.find(p => p.name === 'ark');
-  assert.equal(ark.model_family, 'seedream-5.0-pro');
+  assert.ok(!Object.hasOwn(ark, 'model_family'));
   assert.equal(ark.model, 'ep-20261110-custom');
   assert.ok(!JSON.stringify(initial).includes(SECRET));
   await api.update({ revision: initial.revision, changes: { providers: [
-    { name: 'ark-renamed', from: 'ark', enabled: true, transport: 'seedream-ark',
-      base_url: ark.base_url, model: ark.model, model_family: ark.model_family },
-    { name: 'apimart', enabled: false, transport: 'seedream-apimart',
-      base_url: 'https://apimart.example/v1', model: 'studio-alias', model_family: 'seedream-5.5' },
-    { name: 'seedrouter', enabled: false, transport: 'seedream-seedrouter',
-      base_url: 'https://seedrouter.example/v1', model: 'seedream-5.0-pro', model_family: '' },
+    { name: 'ark-renamed', from: 'ark', enabled: true, transport: 'seedream', base_url: ark.base_url, model: ark.model },
+    { name: 'compatible', enabled: true, transport: 'seedream', base_url: 'https://sync.example/v1', model: 'studio-alias' },
   ] } });
   const saved = JSON.parse(await readFile(path, 'utf8'));
   assert.equal(saved.providers['ark-renamed'].model, ark.model);
   assert.equal(saved.providers['ark-renamed'].api_key, SECRET);
   assert.equal(saved.providers['ark-renamed'].api_key_env, 'ARK_KEY');
   assert.deepEqual(saved.providers['ark-renamed'].extra, { keep: true });
-  assert.equal(saved.providers.apimart.model, 'studio-alias');
-  assert.equal(saved.providers.apimart.model_family, 'seedream-5.5');
-  assert.ok(!Object.hasOwn(saved.providers.seedrouter, 'model_family'));
+  assert.ok(!Object.hasOwn(saved.providers['ark-renamed'], 'model_family'));
+  assert.equal(saved.providers.compatible.model, 'studio-alias');
 });
 
-test('Seedream family can be kept, cleared, or rejected without changing model or keys', async t => {
-  const config = { providers: { ark: { transport: 'seedream-ark', base_url: 'https://ark.example/api/v3',
-    model: 'ep-alias', model_family: 'seedream-5.0-pro', api_key: SECRET } } };
+test('disabled legacy Seedream entries survive unrelated saves but cannot be enabled implicitly', async t => {
+  const config = base();
+  config.providers.legacy = { transport: 'seedream-seedrouter', base_url: 'https://old.example',
+    model: 'seedream-5.5', api_key: SECRET };
   const { api, path } = await fixture(t, config);
-  const row = { from: 'ark', name: 'ark', enabled: true, transport: 'seedream-ark',
-    base_url: 'https://ark.example/api/v3', model: 'ep-alias' };
-  const update = async family => api.update({ revision: (await api.read()).revision,
-    changes: { providers: [{ ...row, ...family }] } });
+  const row = { from: 'legacy', name: 'legacy', enabled: false, transport: 'seedream-seedrouter',
+    base_url: 'https://old.example', model: 'seedream-5.5' };
+  const update = async changes => api.update({ revision: (await api.read()).revision,
+    changes: { providers: [{ ...row, ...changes }] } });
   await update({});
-  assert.equal((await api.read()).providers[0].model_family, 'seedream-5.0-pro');
-  for (const value of ['seedream-lite', 'seedream-5.0-pro-flash', 'Seedream-5.5', 5.5]) {
-    await assert.rejects(update({ model_family: value }), ConfigError);
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).providers.legacy.api_key, SECRET);
+  await assert.rejects(update({ enabled: true }), /verified synchronous/);
+  await assert.rejects(update({ name: 'new', from: null }), /unsupported transport/);
+  await assert.rejects(update({ enabled: true, transport: 'seedream-compat', base_url: 'https://verified.example/v1' }), /unsupported transport/);
+  await update({ enabled: true, transport: 'seedream', base_url: 'https://verified.example/v1' });
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).providers.legacy.transport, 'seedream');
+});
+
+test('retired Seedream protocols and incompatible canonical endpoints are rejected', async t => {
+  const { api, path } = await fixture(t, base());
+  const { revision } = await api.read();
+  for (const transport of ['seedream-ark', 'seedream-compat', 'seedream-test']) {
+    await assert.rejects(api.update({ revision, changes: { providers: [
+      { name: 'sd', enabled: true, transport, base_url: 'https://ark.example/api/v3', model: 'seedream-5.5' },
+    ] } }), /unsupported transport/);
   }
-  await update({ model_family: '' });
-  const saved = JSON.parse(await readFile(path, 'utf8')).providers.ark;
-  assert.ok(!Object.hasOwn(saved, 'model_family'));
-  assert.equal(saved.model, 'ep-alias');
-  assert.equal(saved.api_key, SECRET);
+  for (const base_url of ['https://ark.example/api/v3', 'https://relay.example/v2',
+    'https://relay.example/v1/images/generations', 'https://relay.example/v1?key=private']) {
+    await assert.rejects(api.update({ revision, changes: { providers: [
+      { name: 'sd', enabled: true, transport: 'seedream', base_url, model: 'seedream-5.5' },
+    ] } }), ConfigError);
+  }
+  await api.update({ revision, changes: { providers: [
+    { name: 'sd', enabled: true, transport: 'seedream', base_url: 'https://relay.example/v1', model: 'seedream-5.5' },
+  ] } });
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).providers.sd.base_url, 'https://relay.example/v1');
 });
 
 test('retry defaults apply to missing and invalid stored values', async t => {

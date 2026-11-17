@@ -76,6 +76,8 @@ try {
   assert(names.includes('mcp__Fmage__regress_image'));
   const receipt = JSON.parse(readFileSync(join(target, '.fmage-runtime.json'), 'utf8'));
   assert.equal(receipt.pid, process.pid);
+  assert.equal(receipt.toolCount, names.length);
+  assert.equal(receipt.mcpReady, true, 'A fully registered MCP must report ready');
   console.log(JSON.stringify({ nativeProfileLoader: true, isolatedProbe: true, skills: skills.length, tools: names.length }));
 } finally {
   await ctx?.fiber.dispose();

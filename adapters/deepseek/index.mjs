@@ -18,8 +18,8 @@ const root = fileURLToPath(new URL('./', import.meta.url));
 // server keeps its own default only for hosts that cannot say it.
 const dataHome = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'fmage');
 const configPath = join(dataHome, 'providers.json');
-// Twelve server tools minus the two diagnostics the server no longer lists.
-const EXPECTED_TOOL_COUNT = 10;
+// Eleven public tools, including Seedream decomposition; diagnostics stay hidden.
+const EXPECTED_TOOL_COUNT = 11;
 
 export async function apply(ctx) {
   ctx.skills.registerProvider(control => {

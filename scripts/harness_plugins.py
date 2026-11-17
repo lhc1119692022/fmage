@@ -35,6 +35,8 @@ RUNTIME_SCRIPTS = (
     "midjourney_transport.py", "transport_common.py",
     "openai_images_transport.py", "openai_images_async_transport.py",
     "seedream_models.py", "seedream_transport.py",
+    # OpenAI-compatible Seedream relay protocol, separate from GPT Image capabilities.
+    "seedream_images_transport.py", "seedream_images_async_transport.py",
     # Matches sidebar annotations to a host-normalized copy of the upload.
     "image_fingerprint.py",
     # Swaps that copy for the original the composer uploaded.

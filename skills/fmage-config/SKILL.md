@@ -41,11 +41,18 @@ If `FMAGE_CONFIG` was used, add one short note that it overrides the default.
 - Before editing, inspect the file and preserve existing providers.
 - If missing and creation is requested, copy from plugin `config/providers.example.json`.
 - Edit non-secret fields normally: active providers, transport, base_url, model, response_format
-  (legacy DALL-E only), async_mode, auth_scheme, generation_config_format, image_field, model_family, timeout, and provider names.
-- Supported protocols are openai-images, gemini-generate-content, midjourney,
-  seedream-ark, seedream-apimart, and seedream-seedrouter.
-  Choose the protocol from the provider's API contract, never its name or hostname.
-  Old channel transport names and transport_profile are migration inputs only; do not create them.
+  (legacy DALL-E only), async_mode, auth_scheme, generation_config_format, image_field, timeout, and provider names.
+- Supported protocols for new providers are `openai-images`, `seedream`,
+  `gemini-generate-content`, and `midjourney`. The canonical `seedream` transport
+  requires a verified OpenAI-compatible `/v1` relay: JSON `/v1/images/generations`,
+  multipart `/v1/images/edits`. Retired `seedream-ark` and `seedream-compat` are
+  removed from new-provider choices; legacy APIMart/SeedRouter contracts are not
+  interchangeable merely because their URLs end in `/v1`. Never silently change
+  a provider's base URL, model, or credential when changing transport. Check the
+  relay's request and response contract first. Optional `async_mode=true` uses
+  relay-specific `?async=true` and `/images/tasks/{task_id}` polling only after
+  verified support; it is not a guarantee about the official Ark API.
+  Old channel transport names and `transport_profile` are migration inputs only.
 - Midjourney uses its independent midjourney transport with one shared protocol contract. Configure
   only base_url, api_key, and model. The model is an opaque server-side identifier: write whatever
   ID the relay exposes and let it pass through unchanged, without a local allowlist or model routing.
@@ -53,27 +60,22 @@ If `FMAGE_CONFIG` was used, add one short note that it overrides the default.
   the relay selects the upstream. Do not add async_mode, size, resolution, quality, raw, or
   response_format to MJ configuration. MJ controls stay in prompt and pixels come from the backend.
   No post-generation actions.
-- Seedream has three independent transport contracts: seedream-ark (Volcengine Ark),
-  seedream-apimart (APIMart), and seedream-seedrouter (SeedRouter). Seedream 5.0 Pro is
-  supported on all three; 5.5 is APIMart-only. Preserve the actual `model` string exactly,
-  including a manually entered alias or Ark `ep-...` endpoint. Optional provider-level
-  `model_family` is only `seedream-5.0-pro` or `seedream-5.5`; it declares capabilities for
-  custom aliases/endpoints without replacing the wire model. Omit it for recognized model IDs.
-  Recognition must be strict: Lite/Flash are not Pro merely because their IDs contain Seedream.
-  The Desktop settings page allows both manual Model entry and this optional identity field.
-- Seedream defaults to 2K, PNG, watermark=false and opaque background. An explicit transparent
-  request passes `background=transparent`; the tool adapts JPEG to PNG and lets the platform
-  validate its model-specific alpha-reference requirements. Only explicit pixel dimensions
-  select exact size; otherwise retain tier plus aspect ratio. Unsupported higher tiers map down. Ark/APIMart references are
-  converted to Data URI; SeedRouter accepts only HTTP(S) references, so local input is an
-  error, never permission to upload it elsewhere. Seedream sidebar pen/box/text annotations
-  use the existing flatten path, not independent GPT markup or a native point/bbox API.
-- Decomposition is only the explicit **Fmage SD分层** (`fmage-seedream-layers`) entry with `decompose_image`,
-  not ordinary image generation or sidebar annotation layers. It returns a base image and
-  transparent PNG layers with bbox/z_index/name/description; preserve layer alpha. APIMart
-  5.5 alone supports optional max_images (2-100, default 30) and text_recognition. These are
-  request controls, not provider defaults to add during configuration. Never submit an image
-  or decomposition request from this configuration skill.
+- The `seedream` transport preserves the configured model ID and does not use
+  `gpt-image-*` model-ID gates or configurable `model_family`. This does not
+  imply GPT-only GIF, SVG, or independent `markup` support. Its image request
+  omits nonnative `quality`, `moderation`, `complexity`, and `output_compression`
+  (explicit quality produces an omission warning). Seedream 5.5 defaults to
+  official `2K` and PNG: native tiers are `1K`, `1.5K`, `2K`; unsupported higher
+  tiers map down to `2K` with a note. Exact `WIDTHxHEIGHT` requires total area
+  921600..4624220 pixels and aspect ratio 1:16..16:1; GPT edge and pixel-multiple
+  constraints do not apply. Tier and ratio are not converted to exact dimensions;
+  preserve aspect wording in prompt. Official size tables are reference mappings.
+  Transparent generation requires `background=transparent` and PNG, and the
+  returned file must be checked for actual alpha support by the selected relay.
+  Sidebar pen/box/text annotations use reference flattening, not GPT `markup`.
+- Layer decomposition is outside this transport migration. Do not infer that
+  ordinary `seedream` generation or reference editing supports layer splitting;
+  never submit image or decomposition requests from this configuration skill.
 - For OpenAI Images async submission and /images/tasks/{task_id} polling, set async_mode=true.
   Any provider/model may use this protocol. image_field accepts auto, image, or image[].
 - `response_format` is a legacy DALL-E response control (`url` or `b64_json`). GPT Image models

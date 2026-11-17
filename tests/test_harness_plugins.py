@@ -272,8 +272,8 @@ class HarnessPluginsTests(unittest.TestCase):
         self.assertNotIn("`/Fmage SD分层`", skill)
         for expected in ("`decompose_image` once", "exactly one", "`prompt` is optional",
                          "instructions unchanged", "2 to 100", "default 30", "5.5-only",
-                         "`task_id`", "`remote_task_id`", "alpha channel", "`bbox`", "`z_index`",
-                         "`name`", "`description`", "SeedRouter accepts HTTP(S) URLs only"):
+                         "`task_id`", "no remote task polling", "alpha channel", "`bbox`", "`z_index`",
+                         "`name`", "`description`", "verified synchronous Ark-style"):
             self.assertIn(expected, skill)
         yaml = (hp.ROOT / "skills/fmage-seedream-layers/agents/openai.yaml").read_text(encoding="utf-8")
         self.assertIn('display_name: "Fmage SD分层"', yaml)

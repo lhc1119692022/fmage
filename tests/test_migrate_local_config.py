@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
 
-from migrate_local_config import migrate_file, migrate_payload
+from migrate_local_config import main, migrate_file, migrate_payload
 
 
 class MigrateLocalConfigTests(unittest.TestCase):
@@ -225,6 +228,137 @@ class MigrateLocalConfigTests(unittest.TestCase):
         self.assertEqual(payload["providers"]["gpt-image"]["api_key"], "keep-this-secret")
         self.assertTrue(any("response_format" in change for change in changes))
         self.assertEqual(payload["providers"]["legacy-non-gpt"]["response_format"], "url")
+
+    def test_legacy_seedream_transports_are_disabled_pending_manual_verification(self) -> None:
+        providers = {
+            "apimart": {"transport": "seedream-apimart", "base_url": "https://relay.invalid/v1", "model": "opaque-model", "api_key_env": "IMAGE_KEY", "async_mode": True, "model_family": "seedream-5.5"},
+            "router": {"transport": "seedream-seedrouter", "base_url": "https://other.invalid/custom", "model": "seedream-5-0-pro", "api_key_env": "ROUTER_KEY"},
+        }
+        payload = {"providers": copy.deepcopy(providers), "active_providers": ["apimart", "other", "router"], "default_provider": "apimart", "active_provider": "router"}
+        changes = migrate_payload(payload)
+        for name in providers:
+            migrated = payload["providers"][name]
+            self.assertEqual(migrated["transport"], providers[name]["transport"])
+            for field in ("base_url", "model", "api_key_env"):
+                self.assertEqual(migrated[field], providers[name][field])
+            self.assertTrue(any(name in change and "WARNING" in change and "endpoint" in change for change in changes))
+        self.assertEqual(payload["active_providers"], ["other"])
+        self.assertEqual(payload["default_provider"], "")
+        self.assertIsNone(payload["active_provider"])
+        self.assertTrue(payload["providers"]["apimart"]["async_mode"])
+        self.assertNotIn("model_family", payload["providers"]["apimart"])
+        before = copy.deepcopy(payload)
+        self.assertTrue(any("WARNING" in change for change in migrate_payload(payload)))
+        self.assertEqual(payload, before)
+
+    def test_seedream_test_renames_without_disabling_and_retired_protocols_require_review(self) -> None:
+        providers = {
+            "test": {"transport": "seedream-test", "base_url": "https://relay.invalid/v1", "model": "opaque-model", "api_key": "keep-this-secret", "async_mode": True},
+            "canonical": {"transport": "seedream", "base_url": "https://relay.invalid/api/v3", "model": "seedream-5.5", "api_key_env": "IMAGE_KEY", "async_mode": True},
+            "ark": {"transport": "seedream-ark", "base_url": "https://relay.invalid/api/v3", "model": "seedream-5-5"},
+            "compat": {"transport": "seedream-compat", "base_url": "https://relay.invalid/v1", "model": "seedream-5-5"},
+        }
+        payload = {"providers": copy.deepcopy(providers), "active_providers": list(providers), "default_provider": "test"}
+        changes = migrate_payload(payload)
+        self.assertEqual(payload["providers"]["test"]["transport"], "seedream")
+        self.assertEqual(payload["providers"]["canonical"], providers["canonical"])
+        for name in ("ark", "compat"):
+            self.assertEqual(payload["providers"][name], providers[name])
+            self.assertTrue(any(name in item and "WARNING" in item for item in changes))
+        for field in ("base_url", "model", "api_key", "async_mode"):
+            self.assertEqual(payload["providers"]["test"][field], providers["test"][field])
+        self.assertEqual(payload["active_providers"], ["test", "canonical"])
+        self.assertEqual(payload["default_provider"], "test")
+        before = copy.deepcopy(payload)
+        migrate_payload(payload)
+        self.assertEqual(payload, before)
+
+    def test_current_seedream_removes_model_family_without_changing_other_models(self) -> None:
+        payload = {"providers": {
+            "ark": {"transport": "seedream-ark", "model": "ep-custom", "model_family": "seedream-5.0-pro"},
+            "compat": {"transport": "seedream-compat", "model": "seedream-5-5", "model_family": "seedream-5.5"},
+            "other": {"transport": "gemini-generate-content", "model": "gemini-3-pro-image", "model_family": "legacy-custom"},
+        }}
+        migrate_payload(payload)
+        self.assertNotIn("model_family", payload["providers"]["ark"])
+        self.assertNotIn("model_family", payload["providers"]["compat"])
+        self.assertEqual(payload["providers"]["other"]["model_family"], "legacy-custom")
+
+    def test_legacy_seedream_check_reports_pending_without_writing(self) -> None:
+        payload = {"providers": {"old": {"transport": "seedream-apimart", "base_url": "https://relay.invalid/v1/images/generations", "model": "seedream-5-5", "api_key_env": "KEEP_KEY"}}, "active_providers": ["old"], "default_provider": "old"}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "providers.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            self.assertTrue(any("WARNING" in entry for entry in migrate_file(path, check_only=True)))
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), payload)
+            migrate_file(path)
+            migrated = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(migrated["providers"]["old"], payload["providers"]["old"])
+            self.assertEqual(migrated["active_providers"], [])
+            self.assertEqual(migrated["default_provider"], "")
+            saved = path.read_text(encoding="utf-8")
+            self.assertTrue(any("WARNING" in entry for entry in migrate_file(path)))
+            self.assertEqual(path.read_text(encoding="utf-8"), saved)
+
+    def test_legacy_seedream_without_active_list_cannot_be_selected(self) -> None:
+        payload = {"providers": {
+            "old": {"transport": "seedream-seedrouter", "base_url": "https://relay.invalid/v1"},
+            "other": {"transport": "openai-images", "model": "gpt-image-2"},
+        }}
+        migrate_payload(payload)
+        self.assertEqual(payload["active_providers"], [])
+        before = copy.deepcopy(payload)
+        self.assertTrue(migrate_payload(payload))
+        self.assertEqual(payload, before)
+
+    def test_legacy_active_provider_selects_only_previously_enabled_entries(self) -> None:
+        providers = {
+            "old": {"transport": "seedream-seedrouter", "base_url": "https://relay.invalid/v1"},
+            "selected-openai": {"transport": "openai-images", "model": "gpt-image-2"},
+            "idle-openai": {"transport": "openai-images", "model": "gpt-image-2"},
+        }
+        cases = (
+            ("single-openai", "selected-openai", ["selected-openai"]),
+            ("single-legacy", "old", []),
+            ("array", ["old", "selected-openai"], ["selected-openai"]),
+            ("empty-array", [], []),
+        )
+        for label, legacy_active, expected in cases:
+            with self.subTest(label=label):
+                payload = {"providers": copy.deepcopy(providers), "active_provider": legacy_active}
+                migrate_payload(payload)
+                self.assertEqual(payload["active_providers"], expected)
+                self.assertNotIn("idle-openai", payload["active_providers"])
+                self.assertEqual(payload["providers"]["idle-openai"], providers["idle-openai"])
+
+    def test_cli_check_distinguishes_pending_changes_from_isolated_warning(self) -> None:
+        payload = {"providers": {"old": {
+            "transport": "seedream-apimart",
+            "base_url": "https://relay.invalid/v1/images/generations",
+            "model": "seedream-5-5",
+            "api_key_env": "KEEP_KEY",
+        }}, "active_providers": ["old"], "default_provider": "old"}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "providers.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            check_argv = ["migrate_local_config.py", "--config", str(path), "--check"]
+            output = io.StringIO()
+            with patch.object(sys, "argv", check_argv), redirect_stdout(output):
+                self.assertEqual(main(), 1)
+            self.assertIn("WARNING", output.getvalue())
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), payload)
+
+            migrate_file(path)
+            saved = path.read_text(encoding="utf-8")
+            with patch.object(Path, "write_text", side_effect=AssertionError("rewrote isolated config")):
+                self.assertTrue(migrate_file(path))
+            self.assertEqual(path.read_text(encoding="utf-8"), saved)
+            output = io.StringIO()
+            with patch.object(sys, "argv", check_argv), redirect_stdout(output):
+                self.assertEqual(main(), 0)
+            self.assertIn("WARNING", output.getvalue())
+            self.assertIn("compatible", output.getvalue())
+            self.assertEqual(path.read_text(encoding="utf-8"), saved)
 
     def test_check_mode_does_not_write(self) -> None:
         payload = {

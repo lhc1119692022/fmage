@@ -46,28 +46,10 @@
   "output_dir": "",
   "cache_dir": "",
   "providers": {
-    "ark-seedream-5.0-pro": {
-      "transport": "seedream-ark",
-      "base_url": "https://ark.cn-beijing.volces.com/api/v3",
-      "model": "doubao-seedream-5-0-pro-260628",
-      "api_key": ""
-    },
-    "apimart-seedream-5.0-pro": {
-      "transport": "seedream-apimart",
-      "base_url": "https://api.apimart.ai/v1",
-      "model": "seedream-5-0-pro",
-      "api_key": ""
-    },
-    "apimart-seedream-5.5": {
-      "transport": "seedream-apimart",
-      "base_url": "https://api.apimart.ai/v1",
-      "model": "seedream-5-5",
-      "api_key": ""
-    },
-    "seedrouter-seedream-5.0-pro": {
-      "transport": "seedream-seedrouter",
-      "base_url": "https://api.seedrouter.ai/v1",
-      "model": "seedream-5-0-pro",
+    "seedream-relay": {
+      "transport": "seedream",
+      "base_url": "https://images.example.com/v1",
+      "model": "seedream-5.5",
       "api_key": ""
     },
     "KC-MJ": {

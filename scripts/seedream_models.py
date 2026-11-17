@@ -10,16 +10,32 @@ import re
 SPEC_PATH = Path(__file__).resolve().parents[1] / "config" / "seedream-model-capabilities.json"
 SPEC = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
 PATTERNS = {key: re.compile(value, re.IGNORECASE | re.ASCII) for key, value in SPEC["patterns"].items()}
-TRANSPORTS = ("seedream-ark", "seedream-apimart", "seedream-seedrouter")
+# Both transports send the same body to the same contract; they differ only in the
+# API root each service serves it under (Ark /api/v3, third-party compatible /v1).
+TRANSPORTS = tuple(SPEC["transports"])
+DEFAULT_TRANSPORT = "seedream-ark"
 
 
-def model_family(model: str, explicit_family: str | None = None) -> str:
+def api_root(transport: str) -> str:
+    """API root a transport serves, such as /api/v3 or /v1."""
+    if transport not in SPEC["transports"]:
+        raise ValueError(f"Unsupported Seedream transport: {transport}. Use one of: {', '.join(TRANSPORTS)}.")
+    return SPEC["transports"][transport]["api_root"]
+
+
+def model_family(model: str) -> str | None:
+    """Return the Seedream family named by a wire model ID, or None if the ID does not name one.
+
+    IDs with the doubao/seedream token are classified strictly and unsupported ones are
+    rejected. Opaque IDs (Ark ep- endpoints, private aliases) return None: they are sent
+    unchanged and never receive a guessed version.
+    """
     if not isinstance(model, str) or not model.strip():
         raise ValueError("A non-empty Seedream model ID is required.")
-    if explicit_family is not None and explicit_family not in SPEC["models"]:
-        raise ValueError("model_family must be seedream-5.0-pro or seedream-5.5.")
+    if not PATTERNS["identity"].search(model):
+        return None
     if PATTERNS["version_extension"].search(model):
-        raise ValueError("Unconfirmed Seedream patch version; model_family cannot override it.")
+        raise ValueError("Unconfirmed Seedream patch version.")
     versions = {tuple(match.groups()) for match in PATTERNS["version"].finditer(model)}
     tiers = {match.group(1).lower() for match in PATTERNS["tier"].finditer(model)}
     if len(versions) > 1 or len(tiers) > 1 or tiers - {"pro"}:
@@ -32,25 +48,22 @@ def model_family(model: str, explicit_family: str | None = None) -> str:
         raise ValueError("Only exact Seedream 5.0 Pro and 5.5 versions are supported.")
     if detected == "seedream-5.5" and tiers:
         raise ValueError("Seedream 5.5 has no confirmed Pro/Flash/Lite tier.")
-    if explicit_family:
-        if detected and detected != explicit_family:
-            raise ValueError("model_family contradicts the model ID version.")
-        if tiers and explicit_family != "seedream-5.0-pro":
-            raise ValueError("model_family contradicts the model ID tier.")
-        return explicit_family
-    if not PATTERNS["identity"].search(model) or not detected:
-        raise ValueError("Unknown Seedream alias/Endpoint ID requires an explicit model_family.")
     if detected == "seedream-5.0-pro" and tiers != {"pro"}:
         raise ValueError("Seedream 5.0 without an explicit Pro tier is not Seedream 5.0 Pro.")
     return detected
 
 
-def model_capability(model: str, explicit_family: str | None = None, transport: str | None = None) -> dict:
-    family = model_family(model, explicit_family)
-    capability = {"canonical_model": family, **SPEC["models"][family]}
-    if transport is not None and transport not in capability["transports"]:
-        raise ValueError(f"{family} is not confirmed on transport {transport}.")
-    return capability
+def recognized_family(model) -> str | None:
+    """Classify a model the platform reported; an unsupported or opaque report yields None."""
+    try:
+        return model_family(model)
+    except ValueError:
+        return None
+
+
+def model_capability(model: str) -> dict:
+    family = model_family(model)
+    return {"canonical_model": family, **(SPEC["models"][family] if family else SPEC["unknown_model"])}
 
 
 def resolution_tier(value: str | None) -> tuple[str, list[str]]:
@@ -85,7 +98,7 @@ def aspect_ratio(value: str) -> tuple[str, float]:
     ratio = width / height
     if not 1 / 16 <= ratio <= 16:
         raise ValueError("Seedream aspect ratio must be within 1:16..16:1.")
-    for candidate in SPEC["apimart_aspect_ratios"]:
+    for candidate in SPEC["aspect_ratio_labels"]:
         cw, ch = map(int, candidate.split(":"))
         if width * ch == height * cw:
             return candidate, ratio
@@ -102,9 +115,7 @@ def prompt_has_aspect(prompt: str, aspect: str) -> bool:
     return False
 
 
-def resolve_canvas(size=None, aspect=None, resolution=None, transport="seedream-ark", decompose=False, prompt="") -> dict:
-    if transport not in TRANSPORTS:
-        raise ValueError("Unsupported Seedream transport.")
+def resolve_canvas(size=None, aspect=None, resolution=None, decompose=False, prompt="") -> dict:
     size = size.strip() if isinstance(size, str) else size
     exact = re.fullmatch(r"([0-9]+)\s*[xX]\s*([0-9]+)", size or "")
     if exact and (max(map(int, exact.groups())) >= 100 or min(map(int, exact.groups())) == 0):
@@ -127,11 +138,7 @@ def resolve_canvas(size=None, aspect=None, resolution=None, transport="seedream-
     if aspect:
         label, _ = aspect_ratio(aspect)
         reference = SPEC["size_table"][tier].get(label)
-        if transport == "seedream-apimart":
-            if label not in SPEC["apimart_aspect_ratios"]:
-                raise ValueError("APIMart does not document this aspect ratio; use an explicit legal pixel size instead.")
-            fields = {"size": label, "resolution": tier}
-        elif not prompt_has_aspect(prompt, label):
-            raise ValueError(f"Seedream {transport} conveys aspect through the prompt: include {label} in the prompt or supply an explicit pixel size. Prompt was not changed.")
+        if not prompt_has_aspect(prompt, label):
+            raise ValueError(f"Seedream conveys aspect through the prompt: include {label} in the prompt or supply an explicit pixel size. Prompt was not changed.")
     return {"payload": fields, "requested_size": fields["size"], "requested_resolution": tier, "requested_aspect": label,
             "reference_size": reference, "warnings": warnings}

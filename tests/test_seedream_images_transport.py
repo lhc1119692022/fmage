@@ -1,0 +1,84 @@
+"""Wire-level Seedream relay contract and official canvas bounds."""
+import json
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import seedream_images_transport as sync
+import seedream_images_async_transport as asynchronous
+from seedream_models import SPEC
+
+
+class SeedreamImagesContractTests(unittest.TestCase):
+    def args(self, module=sync, *extra):
+        return module.build_parser().parse_args([
+            'generate', '--model', 'seedream-5.5', '--base-url', 'https://example.invalid/v1',
+            '--prompt', 'A red teapot, 16:9 composition.', '--dry-run', *extra,
+        ])
+
+    def test_default_is_model_selected_2k_and_no_gpt_controls(self):
+        result = sync.run_generate(self.args())
+        self.assertEqual(result['endpoint'], 'https://example.invalid/v1/images/generations')
+        self.assertEqual(result['request'], {
+            'model': 'seedream-5.5', 'prompt': 'A red teapot, 16:9 composition.',
+            'size': '2K', 'background': 'opaque', 'output_format': 'png',
+        })
+
+    def test_tier_is_not_converted_to_reference_pixels(self):
+        for tier in ['1K', '1.5K', '2K']:
+            result = sync.run_generate(self.args(sync, '--resolution', tier, '--aspect', '16:9'))
+            self.assertEqual(result['request']['size'], tier)
+            self.assertEqual(result['request']['prompt'], 'A red teapot, 16:9 composition.')
+        result = sync.run_generate(self.args(sync, '--resolution', '4k'))
+        self.assertEqual(result['request']['size'], '2K')
+        self.assertTrue(any('Mapped' in n for n in result['notes']))
+
+    def test_exact_pixels_are_preserved_without_gpt_rounding(self):
+        for size in ['2880x1440', '1280x720', '2150x2150', '1025x1025', '4000x250']:
+            self.assertEqual(sync.run_generate(self.args(sync, '--size', size))['request']['size'], size)
+        for size in ['512x512', '2880x2880', '2151x2151', '4096x250']:
+            with self.subTest(size=size), self.assertRaises(ValueError):
+                sync.run_generate(self.args(sync, '--size', size))
+
+    def test_reference_table_values_all_satisfy_official_bounds(self):
+        for rows in SPEC['size_table'].values():
+            for size in rows.values():
+                result = sync.run_generate(self.args(sync, '--size', size))
+                self.assertEqual(result['request']['size'], size)
+
+    def test_quality_is_omitted_and_transparency_is_protected(self):
+        result = sync.run_generate(self.args(sync, '--quality', 'max', '--background', 'transparent'))
+        self.assertNotIn('quality', result['request'])
+        self.assertNotIn('moderation', result['request'])
+        self.assertEqual(result['request']['background'], 'transparent')
+        self.assertEqual(result['request']['output_format'], 'png')
+        self.assertEqual(sync.protected_output_fields(self.args(sync, '--background', 'transparent')), {'background', 'output_format'})
+        for fields in [('--background', 'transparent', '--output-format', 'jpeg'), ('--complexity', 'high'), ('--output-compression', '80')]:
+            with self.assertRaises(ValueError):
+                sync.run_generate(self.args(sync, *fields))
+
+    def test_async_submits_same_body_and_only_polls_existing_task(self):
+        result = asynchronous.run_generate(self.args(asynchronous, '--background', 'transparent'))
+        self.assertEqual(result['endpoint'], 'https://example.invalid/v1/images/generations?async=true')
+        self.assertEqual(result['request'], sync.run_generate(self.args(sync, '--background', 'transparent'))['request'])
+        self.assertEqual(result['remote_async']['status_endpoint'], 'https://example.invalid/v1/images/tasks/{task_id}?response_format=b64_json')
+        self.assertNotIn('response_format', result['request'])
+
+    def test_async_host_root_and_unsupported_roots_are_explicit(self):
+        self.assertEqual(asynchronous.submission_endpoint('https://example.invalid', 'generate'), 'https://example.invalid/v1/images/generations?async=true')
+        self.assertEqual(asynchronous.task_status_endpoint('https://example.invalid', 'task-test', 'b64_json'), 'https://example.invalid/v1/images/tasks/task-test?response_format=b64_json')
+        for base in ['https://example.invalid/api/v3', 'https://example.invalid/v2', 'https://example.invalid/v1/images/generations', 'https://example.invalid/v1?q=x']:
+            with self.subTest(base=base):
+                with self.assertRaises(ValueError):
+                    sync.endpoint(base, '/images/generations')
+                with self.assertRaises(ValueError):
+                    asynchronous.submission_endpoint(base, 'generate')
+
+    def test_aspect_must_already_be_in_prompt(self):
+        with self.assertRaisesRegex(ValueError, 'Prompt was not changed'):
+            sync.run_generate(self.args(sync, '--aspect', '9:16'))
+
+
+if __name__ == '__main__':
+    unittest.main()
