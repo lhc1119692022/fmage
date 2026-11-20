@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -216,11 +218,24 @@ def migrate_payload(payload: dict[str, Any]) -> list[str]:
     return changes
 
 
+def _backup_and_atomic_write(path: Path, payload: dict[str, Any]) -> Path:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    backups_dir = path.parent / "backups"
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    backup_path = backups_dir / f"providers-migrate-{stamp}.json"
+    shutil.copy2(path, backup_path)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    data = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    temporary.write_bytes(data)
+    os.replace(temporary, path)
+    return backup_path
+
+
 def _migrate_file_report(path: Path, *, check_only: bool = False) -> tuple[list[str], bool]:
     """Return reported messages and whether any config mutation remains pending."""
     if not path.is_file():
         raise FileNotFoundError(f"Fmage configuration does not exist: {path}")
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload = json.loads(path.read_text(encoding="utf-8-sig"))
     if not _is_mapping(payload):
         raise ValueError("Fmage configuration must contain a JSON object.")
     original = json.dumps(payload, ensure_ascii=False, sort_keys=True)
@@ -234,10 +249,7 @@ def _migrate_file_report(path: Path, *, check_only: bool = False) -> tuple[list[
             changes.append(f"added workflow configuration field: {name}")
     pending_mutation = json.dumps(payload, ensure_ascii=False, sort_keys=True) != original
     if not check_only and pending_mutation:
-        path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        _backup_and_atomic_write(path, payload)
     return changes, pending_mutation
 
 
@@ -254,12 +266,20 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Report required migrations without writing the file",
     )
+    parser.add_argument(
+        "--if-exists",
+        action="store_true",
+        help="Succeed with an informational notice when the target providers.json does not exist yet",
+    )
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
     path = resolve_config_path(args.config)
+    if args.if_exists and not path.is_file():
+        print(f"Fmage local config not created yet (will initialize on first use): {path}")
+        return 0
     changes, pending_mutation = _migrate_file_report(path, check_only=args.check)
     if not changes:
         print(f"Fmage local config is compatible: {path}")

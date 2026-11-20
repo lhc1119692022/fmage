@@ -62,6 +62,39 @@ class CodexRegistrationTests(unittest.TestCase):
     def test_codex_home_relocates_the_data_directory(self):
         with patch.dict(rlr.os.environ, {"CODEX_HOME": str(Path("D:/codex-home"))}):
             self.assertEqual(rlr.codex_data_home(), Path("D:/codex-home") / "fmage")
+            self.assertEqual(
+                rlr.cache_path_for_version("personal", "0.1.0+codex.1"),
+                Path("D:/codex-home") / "plugins" / "cache" / "personal" / "fmage" / "0.1.0+codex.1",
+            )
+
+    def test_registration_supports_versioned_runtime_and_host_resolved_executables(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            cache = base / "cache"
+            cache.mkdir()
+            runtime_dir = base / "runtimes" / "0.1.0-test"
+            (runtime_dir / "mcp").mkdir(parents=True)
+            (cache / ".mcp.json").write_text(
+                json.dumps({"mcpServers": {"Fmage": {"command": "node", "args": ["./mcp/server.mjs"], "cwd": "."}}}),
+                encoding="utf-8",
+            )
+            node = base / "bin" / "node"
+            python = base / "bin" / "python3"
+            home = base / "home"
+            with patch.object(rlr.Path, "home", return_value=home), \
+                 patch.dict(rlr.os.environ, {"CODEX_HOME": ""}):
+                rlr.configure_codex_data_home(
+                    cache,
+                    runtime_dir=runtime_dir,
+                    node_executable=node,
+                    python_executable=python,
+                )
+            server = json.loads((cache / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["Fmage"]
+            self.assertEqual(server["command"], str(node))
+            self.assertEqual(server["args"], [str(runtime_dir / "mcp" / "server.mjs")])
+            self.assertEqual(server["cwd"], str(runtime_dir))
+            self.assertEqual(server["env"]["FMAGE_PYTHON"], str(python))
+            self.assertEqual(server["env"]["FMAGE_RUNTIME_DIR"], str(runtime_dir))
 
 
 class CachebusterTests(unittest.TestCase):

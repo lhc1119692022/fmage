@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   createConfigApi, maskSecret, ConfigError, registerConfigRoutes,
-  CONFIG_ROUTE, REVEAL_ROUTE, MODELS_ROUTE,
+  CONFIG_ROUTE, REVEAL_ROUTE, MODELS_ROUTE, EXPORT_ROUTE, IMPORT_ROUTE,
   DEFAULT_RETRY_COUNT, MAX_RETRY_COUNT, COMPLEXITY_LEVELS,
   SEEDREAM_TRANSPORTS,
 } from '../adapters/deepseek/config-api.mjs';
@@ -293,7 +293,7 @@ test('fetch routes answer JSON and map errors to status codes', async t => {
   const { api } = await fixture(t, base());
   const routes = new Map();
   registerConfigRoutes({ connection: { fetch: { register: r => { routes.set(r.path, r); return async () => {}; } } } }, api);
-  assert.deepEqual([...routes.keys()], [CONFIG_ROUTE, REVEAL_ROUTE, MODELS_ROUTE]);
+  assert.deepEqual([...routes.keys()], [CONFIG_ROUTE, REVEAL_ROUTE, MODELS_ROUTE, EXPORT_ROUTE, IMPORT_ROUTE]);
   const get = await routes.get(CONFIG_ROUTE).fetch(new Request('http://h' + CONFIG_ROUTE));
   assert.equal(get.status, 200);
   assert.equal(get.headers.get('cache-control'), 'no-store');
@@ -356,5 +356,76 @@ test('model list retries another path on 404 and reports upstream failures', asy
   await assert.rejects(
     failing.listModels({ provider: 'c', transport: 'midjourney', base_url: 'https://c.example', api_key: '' }),
     /Fill in an API key/,
+  );
+});
+
+test('view exposes config source, active providers and default model', async t => {
+  const { path } = await fixture(t, base());
+  const api = createConfigApi(path, { source: 'FMAGE_CONFIG' });
+  const result = await api.read();
+  assert.equal(result.config_source, 'FMAGE_CONFIG');
+  assert.deepEqual(result.active_providers, ['b', 'a']);
+  assert.equal(result.default_provider, 'b');
+  assert.equal(result.default_provider_model, 'gemini-3-pro-image');
+});
+
+test('exportCopy produces a standalone copy without modifying active config', async t => {
+  const { api, path } = await fixture(t, base());
+  const before = await readFile(path, 'utf8');
+  const sanitized = await api.exportCopy({ include_secrets: false });
+  assert.equal(sanitized.includes_secrets, false);
+  assert.equal(sanitized.source_path, path);
+  assert.equal(sanitized.payload.providers.a.api_key, '');
+  assert.equal(sanitized.payload.workflow_connections.runninghub.api_key, '');
+  assert.equal(await readFile(path, 'utf8'), before, 'exportCopy must never touch the active file');
+
+  const full = await api.exportCopy({ include_secrets: true });
+  assert.equal(full.includes_secrets, true);
+  assert.equal(full.payload.providers.a.api_key, SECRET);
+  assert.equal(full.payload.workflow_connections.runninghub.api_key, 'rh-secret-value-1');
+  assert.equal(await readFile(path, 'utf8'), before);
+});
+
+test('applyImport previews and merges exported copy while preserving existing keys and workflows', async t => {
+  const { api, path, dir } = await fixture(t, base());
+  const { revision } = await api.read();
+  const imported = {
+    active_providers: ['808-SD', 'a'],
+    default_provider: '808-SD',
+    providers: {
+      '808-SD': { transport: 'seedream', base_url: 'https://relay.example/v1', model: 'seedream-5.5', api_key: 'sd-key' },
+      // Empty/masked key for existing provider "a" must keep stored SECRET.
+      a: { transport: 'openai-images', base_url: 'https://a.example/v1', model: 'gpt-image-2.5', api_key: '' },
+    },
+    workflows: {
+      extra: { connection: 'runninghub', workflow_id: '456', output_node_ids: ['12'], inputs: {} },
+    },
+  };
+
+  const preview = await api.applyImport({ revision, mode: 'merge', dry_run: true, config: imported });
+  assert.equal(preview.dry_run, true);
+  assert.deepEqual(preview.summary.added_providers, ['808-SD']);
+  assert.deepEqual(preview.summary.updated_providers, ['a']);
+  assert.deepEqual(preview.summary.preserved_providers.sort(), ['b', 'c']);
+  assert.deepEqual(preview.summary.added_workflows, ['extra']);
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).providers['808-SD'], undefined, 'dry_run must not write');
+
+  const applied = await api.applyImport({ revision, mode: 'merge', dry_run: false, config: imported });
+  assert.equal(applied.dry_run, false);
+  assert.equal(applied.backup_created, true);
+  assert.equal((await readdir(join(dir, 'backups'))).length, 1);
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(saved.providers['808-SD'].model, 'seedream-5.5');
+  assert.equal(saved.providers.a.api_key, SECRET, 'existing local key preserved when imported copy has empty key');
+  assert.equal(saved.providers.a.model, 'gpt-image-2.5');
+  assert.equal(saved.providers.b.model, 'gemini-3-pro-image', 'existing local providers preserved');
+  assert.equal(saved.workflow_connections.runninghub.api_key, 'rh-secret-value-1', 'existing workflow secret preserved');
+  assert.ok(saved.workflows.up && saved.workflows.extra, 'existing and imported workflows both kept');
+  assert.ok(saved.active_providers.includes('808-SD'));
+
+  // Stale revision rejected with 409.
+  await assert.rejects(
+    api.applyImport({ revision, mode: 'replace', config: imported }),
+    error => error instanceof ConfigError && error.status === 409,
   );
 });

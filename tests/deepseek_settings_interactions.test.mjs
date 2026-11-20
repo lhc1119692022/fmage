@@ -61,6 +61,14 @@ test('settings page pins providers and lists fetched models', { skip: !available
       assert.equal(body.api_key, 'sk-second');
       return response({ models: ['gpt-image-2.5', 'gpt-image-2.5-sunburst'] });
     }
+    if (url === 'api/fmage.config.export') {
+      return response({
+        filename: 'providers-copy-20261120-sanitized.json',
+        includes_secrets: false,
+        source_path: view.path,
+        payload: { providers: {} },
+      });
+    }
     throw new Error(`unexpected request ${url}`);
   };
 
@@ -162,9 +170,15 @@ test('settings page pins providers and lists fetched models', { skip: !available
   const settingsTab = [...container.querySelectorAll('button[role="tab"]')].find(button => button.textContent === '设置');
   assert.ok(settingsTab, 'settings tab is rendered');
   await act(async () => { settingsTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
-  // Folders, retry and generation share one panel as titled groups.
+  // Folders, retry, generation, and config copy/apply share one panel as titled groups.
   assert.deepEqual([...container.querySelectorAll('.fmg-panel .fmg-group-title')].map(node => node.textContent),
-    ['目录', '重试', '生成']);
+    ['目录', '重试', '生成', '配置副本与本机应用']);
+  assert.match(top.querySelector('.fmg-effective').textContent, /First/);
+  const exportButton = [...container.querySelectorAll('button')].find(button => button.textContent === '导出副本（不含密钥）');
+  assert.ok(exportButton, 'export copy button is rendered');
+  await act(async () => { exportButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+  await act(async () => {});
+  assert.ok(calls.includes('api/fmage.config.export'));
   const retrySwitch = container.querySelector('button[role="switch"][aria-label="失败后自动重试"]');
   assert.ok(retrySwitch, 'retry switch is rendered');
   assert.equal(retrySwitch.getAttribute('aria-checked'), 'false');

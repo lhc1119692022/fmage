@@ -1,5 +1,5 @@
 // Native desktop Cordis bundle; no shared filesystem skill registration.
-import { readFileSync, writeFileSync, watchFile, unwatchFile, renameSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, watchFile, unwatchFile, renameSync, unlinkSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
@@ -14,14 +14,83 @@ import { createOriginalsApi, registerOriginalRoutes } from './originals-api.mjs'
 export const name = 'fmage';
 export const inject = ['skills', 'tools'];
 const root = fileURLToPath(new URL('./', import.meta.url));
-// This host owns its data directory and tells the MCP server where it is; the
-// server keeps its own default only for hosts that cannot say it.
+// This host owns its data directory and tells the MCP server where it is;
+// FMAGE_CONFIG is the sole explicit override and must match mcp/server.mjs.
 const dataHome = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'fmage');
-const configPath = join(dataHome, 'providers.json');
+const explicitConfig = typeof process.env.FMAGE_CONFIG === 'string' && process.env.FMAGE_CONFIG.trim()
+  ? process.env.FMAGE_CONFIG.trim()
+  : '';
+const configPath = explicitConfig || join(dataHome, 'providers.json');
+const configSource = explicitConfig ? 'FMAGE_CONFIG' : 'host-default';
 // Eleven public tools, including Seedream decomposition; diagnostics stay hidden.
 const EXPECTED_TOOL_COUNT = 11;
 
+function fmageLocalRoot() {
+  const configured = typeof process.env.FMAGE_LOCAL_ROOT === 'string' ? process.env.FMAGE_LOCAL_ROOT.trim() : '';
+  if (configured) return configured;
+  if (process.env.LOCALAPPDATA) return join(process.env.LOCALAPPDATA, 'Fmage');
+  if (process.platform === 'win32') return join(homedir(), 'AppData', 'Local', 'Fmage');
+  if (process.platform === 'darwin') {
+    const legacy = join(homedir(), '.local', 'share', 'Fmage');
+    const standard = join(homedir(), 'Library', 'Application Support', 'Fmage');
+    return existsSync(legacy) && !existsSync(standard) ? legacy : standard;
+  }
+  return join(homedir(), '.local', 'share', 'Fmage');
+}
+
+function readLocalRuntimeTarget() {
+  try {
+    const file = join(fmageLocalRoot(), 'deepseek', 'runtime-target.json');
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveHostMcpLaunch(buildMeta) {
+  const target = readLocalRuntimeTarget();
+  const explicitNode = typeof process.env.FMAGE_NODE === 'string' ? process.env.FMAGE_NODE.trim() : '';
+  const targetNode = typeof target?.node === 'string' ? target.node.trim() : '';
+  const command = (explicitNode && existsSync(explicitNode))
+    ? explicitNode
+    : (targetNode && existsSync(targetNode))
+      ? targetNode
+      : (!process.versions.electron && existsSync(process.execPath))
+        ? process.execPath
+        : 'node';
+
+  const explicitPython = typeof process.env.FMAGE_PYTHON === 'string' ? process.env.FMAGE_PYTHON.trim() : '';
+  const targetPython = typeof target?.python === 'string' ? target.python.trim() : '';
+  const python = explicitPython || (targetPython && existsSync(targetPython) ? targetPython : '');
+
+  // Only bind to the external immutable runtime store when it matches this exact build
+  // (isolated probes or standalone tgz installs always stay self-contained in `root`).
+  const targetDir = typeof target?.runtimeDir === 'string' ? target.runtimeDir.trim() : '';
+  const runtimeDir = (
+    targetDir
+    && target?.sha256 === buildMeta.sha256
+    && existsSync(join(targetDir, 'mcp', 'server.mjs'))
+  ) ? targetDir : '';
+
+  const env = {
+    FMAGE_DATA_HOME: dataHome,
+    FMAGE_SIDEBAR: '1',
+    ...(explicitConfig ? { FMAGE_CONFIG: explicitConfig } : {}),
+    ...(python ? { FMAGE_PYTHON: python } : {}),
+    ...(runtimeDir ? { FMAGE_RUNTIME_DIR: runtimeDir } : {}),
+  };
+  return {
+    command,
+    args: runtimeDir ? [join(runtimeDir, 'mcp', 'server.mjs')] : [join(root, 'mcp', 'launch.mjs')],
+    cwd: runtimeDir || root,
+    env,
+  };
+}
+
 export async function apply(ctx) {
+  const buildMeta = JSON.parse(readFileSync(join(root, '.fmage-build.json'), 'utf8'));
+  const { version, sha256 } = buildMeta;
   ctx.skills.registerProvider(control => {
     const marker = join(root, '.fmage-build.json');
     const changed = () => control.invalidate();
@@ -46,20 +115,22 @@ export async function apply(ctx) {
       },
     };
   });
+  const mcpLaunch = resolveHostMcpLaunch(buildMeta);
   await ctx.plugin(mcpClient, {
-    transport: 'stdio', serverName: 'Fmage', command: 'node',
-    args: [join(root, 'mcp', 'launch.mjs')], cwd: root,
-    env: { FMAGE_DATA_HOME: dataHome, FMAGE_SIDEBAR: '1' },
+    transport: 'stdio', serverName: 'Fmage',
+    command: mcpLaunch.command,
+    args: mcpLaunch.args,
+    cwd: mcpLaunch.cwd,
+    env: mcpLaunch.env,
     toolCallTimeoutMs: 1800000, failOnStartupError: true,
     reconnect: { enabled: false },
   });
   // Settings page routes; optional so a Host without the Web/Desktop carrier still loads skills and tools.
   ctx.inject(['connection'], scope => {
-    registerConfigRoutes(scope, createConfigApi(configPath));
+    registerConfigRoutes(scope, createConfigApi(configPath, { source: configSource }));
     registerAnnotationRoutes(scope, createAnnotationApi(dataHome));
     registerOriginalRoutes(scope, createOriginalsApi(dataHome));
   });
-  const { version, sha256 } = JSON.parse(readFileSync(join(root, '.fmage-build.json'), 'utf8'));
   const receipt = join(root, '.fmage-runtime.json');
   const loadedAt = new Date().toISOString();
   const skillCount = JSON.parse(readFileSync(join(root, 'catalog.json'), 'utf8')).length;

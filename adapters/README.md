@@ -94,7 +94,7 @@ Skill 文件变化后失效技能目录缓存；工具进程和插件 JS 由宿�
 安装与校验使用本机明确登记的运行时。Electron 安装使用应用随附的 dsh 命令：
 
 ```text
-"D:/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd" plugin --profile desktop add "<TGZ路径>" --offline --ignore-scripts
+"D:/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd" plugin --profile desktop add "<TGZ路径>" --prefer-offline --ignore-scripts
 ```
 
 本机同步也使用版本化 TGZ，通过包管理器安装为 `profiles/desktop/node_modules/dsh-fmage` 实体目录。
@@ -140,8 +140,8 @@ python scripts/refresh_local_runtime.py --check
 入口使用 CLI 原生的 `packageManager` 参数指定源码 `node_modules/pnpm/bin/pnpm.cjs`；
 运行前校验它与仓库 `packageManager` 固定版本一致，避免全局 pnpm 版本与缓存格式差异。
 CLI 自身的参数解析、profile 文件锁和兼容性检查保持生效。
-源码模式优先使用缓存；缺少已有依赖的 registry 元数据时允许 pnpm 查询，以完成其供应链检查。
-不禁用策略检查、不自动重试失败的安装，也不执行依赖生命周期脚本。Electron 模式仍使用 `--offline`。
+Electron 与源码模式均优先使用本地缓存（`--prefer-offline`）；缺少已有依赖的 registry 元数据时允许 pnpm 查询，以完成其供应链检查。
+不禁用策略检查、不自动重试失败的安装，也不执行依赖生命周期脚本。
 与源码启动脚本使用相同的 CLI 和 tsx 依赖。`DSH_HOME` 按登记的 profile 明确设置，
 避免调用者的环境变量将安装写入另一个 profile。
 必须预先具备该源码的依赖与构建结果；脚本不会切换全局 CLI、构建宿主或绕过宿主兼容性检查。

@@ -25,6 +25,63 @@ function loadClient(requireFrom) {
   return { plugin: registered.factory(id => id === '@deepseek-ai/dsh-client-ui-primitives' ? primitives : requireFrom(id)), style };
 }
 
+test('client.js parses cleanly, matches zh/en locale keys and renders settings without DSH checkout', () => {
+  let stateHook = initial => [typeof initial === 'function' ? initial() : initial, () => {}];
+  const reactStub = {
+    Fragment: Symbol('Fragment'),
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useState: initial => stateHook(initial),
+    useEffect: () => {},
+    useCallback: fn => fn,
+    useRef: current => ({ current }),
+  };
+  const { plugin, style } = loadClient(id => (id === 'react' ? reactStub : {}));
+  let dictionaries; let component;
+  const ctx = {
+    effect: fn => fn(),
+    inject: () => {},
+    get: () => undefined,
+    locale: { register: (ns, dicts) => { dictionaries = { ns, dicts }; return () => {}; }, bind: () => key => dictionaries.dicts.zh[key] ?? key },
+    slots: {
+      inject: (_name, cb) => cb(),
+      register: (options, c) => { if (options.name === 'settings.section') component = c; },
+    },
+  };
+  plugin.apply(ctx);
+  assert.deepEqual([...Object.keys(dictionaries.dicts.zh)].sort(), [...Object.keys(dictionaries.dicts.en)].sort());
+  assert.match(style.textContent, /\.fmg-effective\{/);
+  // Loading state renders cleanly.
+  const loadingTree = component({ t: key => dictionaries.dicts.zh[key] ?? key, close() {} });
+  assert.equal(loadingTree.type, 'section');
+  // Loaded state (with mocked useState returning view/draft) renders without ReferenceError.
+  let stateCall = 0;
+  const sampleView = {
+    path: '/Users/demo/providers.json', exists: true, revision: 'r1', config_source: 'FMAGE_CONFIG',
+    active_providers: ['808-SD'], default_provider: '808-SD', default_provider_model: 'seedream-5.5',
+    transports: ['openai-images', 'seedream'], runninghubOrigins: ['https://www.runninghub.ai'], instanceTypes: ['default'],
+    providers: [{ name: '808-SD', enabled: true, transport: 'seedream', base_url: 'https://relay.invalid/v1', model: 'seedream-5.5', api_key_set: true, api_key_masked: 'sk-***', api_key_env: '' }],
+    workflow_connections: [], workflows: [], active_workflow: null, output_dir: '', cache_dir: '', retry_on_failure: false, retry_count: 2, complexity: false,
+  };
+  const sampleDraft = {
+    providers: [{ id: 'p1', from: '808-SD', name: '808-SD', enabled: true, transport: 'seedream', base_url: 'https://relay.invalid/v1', model: 'seedream-5.5', api_key: '', api_key_set: true, api_key_masked: 'sk-***', api_key_env: '', revealed: null }],
+    defaultProvider: 'p1', showProviderPill: true, connections: [], workflows: [], defaultWorkflow: null,
+    output_dir: '', cache_dir: '', retry_on_failure: false, retry_count: 2, complexity: false,
+  };
+  stateHook = initial => {
+    stateCall += 1;
+    if (stateCall === 1) return [sampleView, () => {}];
+    if (stateCall === 2) return [sampleDraft, () => {}];
+    if (stateCall === 8) return ['settings', () => {}];
+    return [typeof initial === 'function' ? initial() : initial, () => {}];
+  };
+  const loadedTree = component({ t: key => dictionaries.dicts.zh[key] ?? key, close() {} });
+  const serialized = JSON.stringify(loadedTree);
+  assert.match(serialized, /FMAGE_CONFIG 覆盖/);
+  assert.match(serialized, /808-SD/);
+  assert.match(serialized, /导出副本（不含密钥）/);
+  assert.match(serialized, /从外部 providers\.json 副本应用到本机/);
+});
+
 test('client registers the Fmage settings section and renders its loading state', { skip: !available && 'DSH checkout not found' }, () => {
   const requireReact = createRequire(join(reactDom, 'package.json'));
   const { plugin, style } = loadClient(id => requireReact(id));

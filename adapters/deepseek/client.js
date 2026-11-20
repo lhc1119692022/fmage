@@ -15,6 +15,8 @@ window.__ModuleLoader__.load({
     const ROUTE = 'api/fmage.config';
     const REVEAL = 'api/fmage.config.reveal';
     const MODELS = 'api/fmage.models';
+    const EXPORT = 'api/fmage.config.export';
+    const IMPORT = 'api/fmage.config.import';
     // Mirrors adapters/deepseek/config-api.mjs; the Host rejects anything else.
     const DEFAULT_RETRY_COUNT = 2;
     const MAX_RETRY_COUNT = 10;
@@ -28,6 +30,14 @@ window.__ModuleLoader__.load({
 .fmg h3{margin:0;font-size:18px;font-weight:600}
 .fmg-intro{margin:0;color:var(--dsw-alias-label-tertiary)}
 .fmg-path{font-family:var(--dsw-font-mono,monospace);word-break:break-all}
+.fmg-effective{border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;padding:8px 12px;display:flex;flex-direction:column;gap:4px;background:var(--dsw-alias-bg-layer-1);font-size:12px}
+.fmg-effective-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
+.fmg-effective-label{flex:none;color:var(--dsw-alias-label-secondary);font-weight:500}
+.fmg-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:500;border:.5px solid var(--dsw-alias-border-l3);color:var(--dsw-alias-label-secondary)}
+.fmg-badge-env{color:var(--dsw-alias-state-business-primary,#4f6ef7);border-color:currentColor}
+.fmg-transfer-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.fmg-transfer-preview{border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-1);font-size:12px}
+.fmg-transfer-preview p{margin:0}
 .fmg-tabs{display:flex;gap:22px;border-bottom:.5px solid var(--dsw-alias-border-l2)}
 .fmg-tab{background:0 0;border:0;padding:7px 1px 9px;font:inherit;color:var(--dsw-alias-label-tertiary);cursor:pointer;position:relative}
 .fmg-tab[aria-selected=true]{color:var(--dsw-alias-label-primary)}
@@ -208,7 +218,22 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: 'Fmage 生图', title: 'Fmage 生图',
       tabProviders: '提供商', tabWorkflows: '工作流', tabSettings: '设置',
-      groupPaths: '目录', groupRetry: '重试', groupGeneration: '生成',
+      groupPaths: '目录', groupRetry: '重试', groupGeneration: '生成', groupTransfer: '配置副本与本机应用',
+      effectivePath: '当前生效配置', effectiveDefault: '默认服务', effectiveActive: '已启用服务',
+      effectiveSourceDefault: '本机默认', effectiveSourceEnv: 'FMAGE_CONFIG 覆盖',
+      effectiveNone: '未设置', effectiveNoActive: '暂无已启用服务', copyPath: '复制路径', pathCopied: '已复制生效配置路径。',
+      transferHint: '“导出副本”仅下载外部 JSON 副本，不会改动本机生效配置；若修改了外部副本，必须通过下方“导入并应用到本机”写入生效路径后才会生效。普通插件升级会保留现有服务、密钥与工作流。',
+      exportSanitized: '导出副本（不含密钥）', exportFull: '导出完整副本（含密钥）',
+      exportedNotice: '已导出副本 {file}（仅副本文件，未修改本机生效配置）。',
+      importTitle: '从外部 providers.json 副本应用到本机', importPick: '选择副本 JSON…',
+      importModeLabel: '应用方式', importModeMerge: '合并到本机（保留现有服务、密钥与工作流）',
+      importModeReplace: '替换本机配置（自动备份原文件）',
+      importPreviewTitle: '即将写入本机生效配置：{path}',
+      importPreviewStats: '新增服务 {added} · 更新服务 {updated} · 保留服务 {preserved} · 新增工作流 {workflows}',
+      importPreviewActive: '应用后默认服务：{def}；已启用：{active}',
+      importApply: '确认应用到本机', importCancel: '取消',
+      importApplied: '已应用到本机生效配置（原配置已自动备份）。',
+      importInvalidFile: '所选文件不是有效的 JSON 配置文件。',
       complexity: '复杂度 (complexity)', complexityOff: 'False（不发送）', complexityLow: 'Low', complexityMedium: 'Medium', complexityHigh: 'High',
       complexityHint: '仅对 gpt-image-2.6 系列模型生效，生成与编辑都会发送；2.5 及更早模型永不发送。False 表示不发送，由官方默认按 high 处理。',
       add: '添加提供商', addWorkflow: '添加工作流',
@@ -279,7 +304,22 @@ window.__ModuleLoader__.load({
     const en = {
       nav: 'Fmage images', title: 'Fmage images',
       tabProviders: 'Providers', tabWorkflows: 'Workflows', tabSettings: 'Settings',
-      groupPaths: 'Folders', groupRetry: 'Retry', groupGeneration: 'Generation',
+      groupPaths: 'Folders', groupRetry: 'Retry', groupGeneration: 'Generation', groupTransfer: 'Config copy & local apply',
+      effectivePath: 'Active config', effectiveDefault: 'Default provider', effectiveActive: 'Enabled providers',
+      effectiveSourceDefault: 'Local default', effectiveSourceEnv: 'FMAGE_CONFIG override',
+      effectiveNone: 'Not set', effectiveNoActive: 'No enabled providers', copyPath: 'Copy path', pathCopied: 'Active config path copied.',
+      transferHint: '"Export copy" only downloads an external JSON copy and never changes the active local config. After editing an external copy, use "Apply to local" below to write it to the active path. Normal plugin upgrades preserve existing providers, keys, and workflows.',
+      exportSanitized: 'Export copy (no keys)', exportFull: 'Export full copy (with keys)',
+      exportedNotice: 'Exported copy {file} (copy only; active local config unchanged).',
+      importTitle: 'Apply an external providers.json copy to this machine', importPick: 'Choose copy JSON…',
+      importModeLabel: 'Apply mode', importModeMerge: 'Merge into local (preserve existing providers, keys & workflows)',
+      importModeReplace: 'Replace local config (automatic backup first)',
+      importPreviewTitle: 'Will write to active local config: {path}',
+      importPreviewStats: 'Added providers {added} · Updated {updated} · Preserved {preserved} · Added workflows {workflows}',
+      importPreviewActive: 'Result default: {def}; enabled: {active}',
+      importApply: 'Apply to local', importCancel: 'Cancel',
+      importApplied: 'Applied to the active local config (previous file backed up).',
+      importInvalidFile: 'The selected file is not a valid JSON config file.',
       complexity: 'Complexity', complexityOff: 'False (not sent)', complexityLow: 'Low', complexityMedium: 'Medium', complexityHigh: 'High',
       complexityHint: 'Applies only to gpt-image-2.6 series models, on both generation and edits; never sent to 2.5 or earlier. False omits the field, so the API default (high) applies.',
       add: 'Add provider', addWorkflow: 'Add workflow',
@@ -633,6 +673,9 @@ window.__ModuleLoader__.load({
       // explicit overwrite instead of a dead end.
       const [conflict, setConflict] = useState(false);
       const [tab, setTab] = useState('providers');
+      const [importMode, setImportMode] = useState('merge');
+      const [pendingImport, setPendingImport] = useState(null);
+      const importInputRef = useRef(null);
       // Ordering is the fallback path now that the pill and the star set the
       // default, so its handles stay behind a disclosure.
       const [advanced, setAdvanced] = useState(false);
@@ -665,7 +708,7 @@ window.__ModuleLoader__.load({
         return next;
       });
       const load = useCallback(async () => {
-        setBusy(true); setError(''); setNotice(''); setConflict(false);
+        setBusy(true); setError(''); setNotice(''); setConflict(false); setPendingImport(null);
         try { const next = await request(ROUTE); setView(next); setDraft(toDraft(next)); setDirty(false); }
         catch (e) { setError(e.message); }
         finally { setBusy(false); }
@@ -709,6 +752,78 @@ window.__ModuleLoader__.load({
         h('h4', { id: `fmg-group-${id}`, className: 'fmg-group-title' }, title), ...children);
       const empty = list => list.length ? null : h('p', { className: 'fmg-empty' }, t('none'));
       const connectionNames = draft.connections.map(c => c.name).filter(Boolean);
+      const copyActivePath = async () => {
+        try {
+          if (window.navigator?.clipboard?.writeText) {
+            await window.navigator.clipboard.writeText(view.path);
+            setNotice(t('pathCopied'));
+          }
+        } catch { /* clipboard unavailable */ }
+      };
+      const exportConfigCopy = async includeSecrets => {
+        setBusy(true); setError(''); setNotice('');
+        try {
+          const data = await request(EXPORT, { method: 'POST', body: JSON.stringify({ include_secrets: includeSecrets }) });
+          const text = JSON.stringify(data.payload, null, 2) + '\n';
+          if (typeof window.Blob === 'function' && window.URL?.createObjectURL) {
+            const url = window.URL.createObjectURL(new window.Blob([text], { type: 'application/json' }));
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = data.filename || 'providers-copy.json';
+            document.body?.appendChild(link);
+            link.click();
+            link.remove();
+            window.URL.revokeObjectURL?.(url);
+          }
+          setNotice(t('exportedNotice').replace('{file}', data.filename || 'providers-copy.json'));
+        } catch (e) { setError(e.message); }
+        finally { setBusy(false); }
+      };
+      const previewImportConfig = async (rawConfig, mode) => {
+        setBusy(true); setError(''); setNotice(''); setConflict(false);
+        try {
+          const preview = await request(IMPORT, {
+            method: 'POST',
+            body: JSON.stringify({ revision: view.revision, mode, dry_run: true, config: rawConfig }),
+          });
+          setPendingImport({ ...preview, rawConfig });
+        } catch (e) {
+          setPendingImport(null);
+          setError(e.message);
+          setConflict(e.status === 409);
+        } finally { setBusy(false); }
+      };
+      const onPickImportFile = async event => {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        let parsed;
+        try {
+          const content = await file.text();
+          parsed = JSON.parse(content.replace(/^\uFEFF/, ''));
+        } catch {
+          setPendingImport(null);
+          setError(t('importInvalidFile'));
+          return;
+        }
+        await previewImportConfig(parsed, importMode);
+      };
+      const applyPendingImport = async () => {
+        if (!pendingImport?.rawConfig) return;
+        setBusy(true); setError(''); setNotice(''); setConflict(false);
+        try {
+          const result = await request(IMPORT, {
+            method: 'POST',
+            body: JSON.stringify({ revision: view.revision, mode: importMode, dry_run: false, config: pendingImport.rawConfig }),
+          });
+          setView(result.view); setDraft(toDraft(result.view)); setDirty(false);
+          setPendingImport(null);
+          if (importInputRef.current) importInputRef.current.value = '';
+          setNotice(t('importApplied'));
+        } catch (e) {
+          setError(e.message);
+          setConflict(e.status === 409);
+        } finally { setBusy(false); }
+      };
       const panels = {
         providers: [
           h('div', { key: 'pill-toggle', className: 'fmg-pill-setting' },
@@ -779,13 +894,72 @@ window.__ModuleLoader__.load({
               onChange: e => set({ complexity: e.target.value === 'false' ? false : e.target.value }),
             }, [['false', 'complexityOff'], ['low', 'complexityLow'], ['medium', 'complexityMedium'], ['high', 'complexityHigh']]
               .map(([value, label]) => h('option', { key: value, value }, t(label)))) })),
+        ]), group('transfer', t('groupTransfer'), [
+          h('p', { key: 'i', className: 'fmg-intro' }, t('transferHint')),
+          h('div', { key: 'exp', className: 'fmg-transfer-row' },
+            h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => void exportConfigCopy(false) }, t('exportSanitized')),
+            h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: () => void exportConfigCopy(true) }, t('exportFull'))),
+          h('div', { key: 'imp', className: 'fmg-fields' },
+            Field({ id: 'fmg-import-mode', label: t('importModeLabel'), wide: true, children: h('select', {
+              id: 'fmg-import-mode', value: importMode,
+              onChange: e => {
+                const nextMode = e.target.value === 'replace' ? 'replace' : 'merge';
+                setImportMode(nextMode);
+                if (pendingImport?.rawConfig) void previewImportConfig(pendingImport.rawConfig, nextMode);
+              },
+            }, [
+              h('option', { key: 'merge', value: 'merge' }, t('importModeMerge')),
+              h('option', { key: 'replace', value: 'replace' }, t('importModeReplace')),
+            ]) }),
+            h('div', { className: 'fmg-field fmg-wide' },
+              h('label', { htmlFor: 'fmg-import-file' }, t('importTitle')),
+              h('div', { className: 'fmg-transfer-row' },
+                h('input', {
+                  ref: importInputRef, id: 'fmg-import-file', type: 'file', accept: '.json,application/json',
+                  disabled: busy, onChange: onPickImportFile,
+                })))),
+          pendingImport ? h('div', { key: 'prev', className: 'fmg-transfer-preview' },
+            h('p', null, h('strong', null, t('importPreviewTitle').replace('{path}', pendingImport.target_path || view.path))),
+            h('p', null, t('importPreviewStats')
+              .replace('{added}', String(pendingImport.summary.added_providers.length))
+              .replace('{updated}', String(pendingImport.summary.updated_providers.length))
+              .replace('{preserved}', String(pendingImport.summary.preserved_providers.length))
+              .replace('{workflows}', String(pendingImport.summary.added_workflows.length))),
+            h('p', null, t('importPreviewActive')
+              .replace('{def}', pendingImport.summary.default_provider || t('effectiveNone'))
+              .replace('{active}', pendingImport.summary.active_providers.length
+                ? pendingImport.summary.active_providers.join(', ')
+                : t('effectiveNoActive'))),
+            h('div', { className: 'fmg-transfer-row' },
+              h(Button, { size: 'sm', variant: 'primary', disabled: busy, onClick: () => void applyPendingImport() }, t('importApply')),
+              h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: () => { setPendingImport(null); if (importInputRef.current) importInputRef.current.value = ''; } }, t('importCancel')))) : null,
         ])],
       };
+      const activeNames = Array.isArray(view.active_providers)
+        ? view.active_providers
+        : (view.providers || []).filter(p => p.enabled).map(p => p.name);
+      const effectiveDefault = view.default_provider || activeNames[0] || '';
+      const effectiveDefaultModel = view.default_provider_model
+        || ((view.providers || []).find(p => p.name === effectiveDefault)?.model ?? '');
+      const isEnvOverride = view.config_source === 'FMAGE_CONFIG';
       return h('section', { className: 'fmg', 'aria-labelledby': 'fmg-title' },
-        // Title, path, and tabs stay outside the scroll region.
+        // Title, effective config summary, and tabs stay outside the scroll region.
         h('div', { className: 'fmg-top' },
           h('h3', { id: 'fmg-title' }, t('title')),
-          h('p', { className: 'fmg-intro' }, h('span', { className: 'fmg-path' }, view.path)),
+          h('div', { className: 'fmg-effective', 'data-config-source': view.config_source || 'host-default' },
+            h('div', { className: 'fmg-effective-row' },
+              h('span', { className: 'fmg-effective-label' }, t('effectivePath')),
+              h('span', { className: `fmg-badge${isEnvOverride ? ' fmg-badge-env' : ''}` },
+                t(isEnvOverride ? 'effectiveSourceEnv' : 'effectiveSourceDefault')),
+              h('span', { className: 'fmg-path' }, view.path),
+              h(Button, { size: 'sm', variant: 'ghost', onClick: () => void copyActivePath() }, t('copyPath'))),
+            h('div', { className: 'fmg-effective-row' },
+              h('span', { className: 'fmg-effective-label' }, t('effectiveDefault')),
+              h('span', null, effectiveDefault
+                ? `${effectiveDefault}${effectiveDefaultModel ? ` (${effectiveDefaultModel})` : ''}`
+                : t('effectiveNone')),
+              h('span', { className: 'fmg-effective-label' }, t('effectiveActive')),
+              h('span', null, activeNames.length ? `${activeNames.length} (${activeNames.join(', ')})` : t('effectiveNoActive')))),
           view.exists ? null : h('p', { className: 'fmg-intro' }, t('noFile')),
           h('div', { className: 'fmg-tabs', role: 'tablist' }, tabs.map(([id, label]) => h('button', {
             key: id, type: 'button', role: 'tab', id: `fmg-tab-${id}`, 'aria-selected': tab === id, 'aria-controls': `fmg-panel-${id}`,

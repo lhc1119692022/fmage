@@ -5,17 +5,22 @@ Fmage 是面向 DeepSeek Harness Desktop 的图片生成与编辑插件，提供
 DeepSeek Desktop 是主要宿主，功能与验证都以它为基准；Codex 继续作为兼容宿主，
 构建与安装见 [宿主适配](adapters/README.md)。
 
-## DeepSeek Desktop 安装与刷新
+## 安装与刷新（Windows / macOS）
 
 ```text
-python scripts/refresh_local_runtime.py          # 刷新配置、重建并安装 Desktop 包（同时重装 Codex 版本）
-python scripts/refresh_local_runtime.py --check  # 只读校验安装、包内容和隔离加载
+python scripts/refresh_local_runtime.py                    # 按本机已装宿主刷新（Windows 偏向 DeepSeek Desktop，macOS 偏向 Codex）
+python scripts/refresh_local_runtime.py --host codex       # 仅刷新 Codex（macOS 常用）
+python scripts/refresh_local_runtime.py --host deepseek    # 仅刷新 DeepSeek Desktop（Windows 常用）
+python scripts/refresh_local_runtime.py --check            # 只读校验安装、包内容、隔离加载及离线 dry-run
 ```
 
-安装只写入 `~/.dsh/profiles/desktop`。Desktop 运行中时，刷新走宿主自己的热插拔：先卸载插件释放目录，
-再用登记的运行时安装，最后重新选入组合包，宿主加载新文件后由心跳确认新版本生效，无需重启，
-也不会中断正在进行的图片请求（但刷新期间 Fmage 工具会短暂下线，别在生图请求执行中刷新）。
-宿主的 HMR 只响应组合包列表变化，所以外部 pnpm 直接替换目录既不生效、还会因目录被占用而失败。
+更新采用**版本隔离 + 先验证后切换 + 退出后清理**机制：
+- 每次刷新都会先将运行脚本写入 Fmage 自管的独立版本目录（Windows `%LOCALAPPDATA%/Fmage/runtimes/<release>`，
+  macOS `~/Library/Application Support/Fmage/runtimes/<release>`，可用 `FMAGE_RUNTIME_ROOT` 覆盖），
+  并在切换宿主注册前，使用当前机器解析到的 Node、Python 和工作目录完成离线文生图与本地参考图编辑 `dry-run` 自检（含空格与中文路径，不消耗额度）。
+- 自检失败时自动保留上一版；自检通过后才切换新版本。升级前已打开的聊天进程持有旧版本租约，即使 Codex 清理旧版插件缓存目录，旧聊天仍可继续生图与改图，等旧进程退出后再回收旧目录。
+- Node、Python、Codex CLI 与数据目录均按当前宿主与平台解析，支持 `FMAGE_NODE`、`FMAGE_PYTHON`、`FMAGE_CODEX_CLI`、`FMAGE_CONFIG` 覆盖。
+- DeepSeek Desktop 安装只写入 `~/.dsh/profiles/desktop`。Desktop 运行中时，刷新会先检查是否有进行中的生图/工作流请求（避免中断在途任务），空闲时再走宿主热插拔：先卸载插件释放目录，再用登记的运行时安装，最后重新选入组合包并由心跳确认新版本生效。
 
 ## 数据位置
 
@@ -43,10 +48,12 @@ python scripts/refresh_local_runtime.py --check  # 只读校验安装、包内�
 - API Key 默认以首尾字符加星号显示，点击眼睛图标才向本机 Host 读取并显示完整值；留空不改动即保留原密钥。
 - 工作流：RunningHub 连接只保留 API Key 可编辑，不显示名称，Base URL 固定为国际站
   `https://www.runninghub.ai`；工作流配置只有工作流 ID、输出节点、实例类型、输入映射和默认工作流。
-- 设置：一个标签内分三组。
+- 顶部状态摘要：固定显示当前生效的 `providers.json` 路径（并标明是宿主默认还是 `FMAGE_CONFIG` 环境变量覆盖）、当前默认服务和已启用服务列表，与 MCP 服务端读取路径完全一致。
+- 设置：一个标签内分四组。
   - 目录：`output_dir` 与 `cache_dir`，留空使用默认位置。
   - 重试：`retry_on_failure` 开关与 `retry_count`（额外尝试次数，0–10），规则见下一节。
   - 生成：`complexity`（关闭/低/中/高），只对 gpt-image-2.6 生效，规则见「生成复杂度」一节。
+  - 配置副本与本机应用：明确区分「导出副本」（仅下载脱敏或完整 JSON 副本，不改动本机生效配置）与「应用到本机」（选择外部 `providers.json` 副本，先预览差异再按合并/替换模式写入本机生效配置；合并模式默认保留现有服务、密钥与工作流，写入前自动备份原文件）。
 - 默认提供商：提供商卡右侧的星标设为默认；拖动只改变回退顺序。开关控制是否在对话输入栏显示生图胶囊。
 - 输入栏胶囊：显示当前默认提供商，点开即可切换。它只写 `default_provider`，与设置页共用同一份配置；
   `default_provider` 为空或不在 `active_providers` 中时，回退到第一个启用的提供商。

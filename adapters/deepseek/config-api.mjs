@@ -207,7 +207,7 @@ function normalizeRetryCount(value) {
 }
 
 /** Build the page view; secrets are masked. */
-export function view(path, { exists, revision, config }) {
+export function view(path, { exists, revision, config }, meta = {}) {
   const providers = isObject(config.providers) ? config.providers : {};
   const active = Array.isArray(config.active_providers) ? config.active_providers.filter(n => Object.hasOwn(providers, n)) : [];
   const names = Object.keys(providers);
@@ -221,11 +221,17 @@ export function view(path, { exists, revision, config }) {
   const defaultProvider = configuredDefault !== '' && active.includes(configuredDefault)
     ? configuredDefault
     : (active[0] ?? null);
+  const defaultProviderModel = defaultProvider && isObject(providers[defaultProvider])
+    ? String(providers[defaultProvider].model ?? '')
+    : '';
   return {
     path, exists, revision,
+    config_source: meta.source || 'host-default',
+    active_providers: active,
     transports: TRANSPORTS,
     runninghubOrigins: RUNNINGHUB_ORIGINS, instanceTypes: INSTANCE_TYPES,
     default_provider: defaultProvider,
+    default_provider_model: defaultProviderModel,
     show_provider_pill: config.show_provider_pill !== false,
     providers: ordered.map(name => {
       const p = isObject(providers[name]) ? providers[name] : {};
@@ -444,7 +450,252 @@ async function save(path, current, next) {
 export const CONFIG_ROUTE = '/api/fmage.config';
 export const REVEAL_ROUTE = '/api/fmage.config.reveal';
 export const MODELS_ROUTE = '/api/fmage.models';
+export const EXPORT_ROUTE = '/api/fmage.config.export';
+export const IMPORT_ROUTE = '/api/fmage.config.import';
 const NO_STORE = { 'cache-control': 'no-store' };
+
+function isMaskedSecretPlaceholder(value) {
+  return typeof value === 'string' && /\*{3,}/.test(value);
+}
+
+function validateImportedConfig(raw) {
+  if (!isObject(raw)) throw new ConfigError('Imported configuration must be a JSON object.');
+  const providersObj = isObject(raw.providers) ? raw.providers : null;
+  if (!providersObj) throw new ConfigError('Imported configuration must contain a "providers" object.');
+
+  const activeSet = new Set(Array.isArray(raw.active_providers) ? raw.active_providers : []);
+  const providers = {};
+  const seenProviders = new Set();
+  for (const [rawKey, entry] of Object.entries(providersObj)) {
+    if (!isObject(entry)) throw new ConfigError(`providers.${rawKey} must be an object.`);
+    const key = name(rawKey, `providers.${rawKey}`, seenProviders);
+    const transport = text(entry.transport, `${key}.transport`, { required: true });
+    const enabled = activeSet.has(key);
+    if (!TRANSPORTS.includes(transport) && !(!enabled && LEGACY_SEEDREAM_TRANSPORTS.includes(transport))) {
+      throw new ConfigError(`${key}: unsupported transport ${transport}.`);
+    }
+    const base_url = httpUrl(entry.base_url, `${key}.base_url`);
+    if (transport === 'seedream') canonicalSeedreamBase(base_url);
+    if (SEEDREAM_TRANSPORTS.includes(transport)) seedreamApiBase(transport, base_url);
+    const model = text(entry.model, `${key}.model`, { required: true, max: 200 });
+    const cleaned = structuredClone(entry);
+    cleaned.transport = transport;
+    cleaned.base_url = base_url;
+    cleaned.model = model;
+    if (transport === 'seedream' || LEGACY_SEEDREAM_TRANSPORTS.includes(transport)) delete cleaned.model_family;
+    if (cleaned.api_key !== undefined) applySecret(cleaned, cleaned.api_key, `${key}.api_key`);
+    else cleaned.api_key = '';
+    providers[key] = cleaned;
+  }
+
+  const active_providers = Array.isArray(raw.active_providers)
+    ? [...new Set(raw.active_providers.filter(item => typeof item === 'string' && Object.hasOwn(providers, item)))]
+    : [];
+
+  const workflow_connections = {};
+  if (raw.workflow_connections !== undefined) {
+    if (!isObject(raw.workflow_connections)) throw new ConfigError('workflow_connections must be an object.');
+    const seenConn = new Set();
+    for (const [rawKey, entry] of Object.entries(raw.workflow_connections)) {
+      if (!isObject(entry)) throw new ConfigError(`workflow_connections.${rawKey} must be an object.`);
+      const key = name(rawKey, `workflow_connections.${rawKey}`, seenConn);
+      const base = text(entry.base_url, `${key}.base_url`, { required: true }).replace(/\/+$/, '');
+      if (!RUNNINGHUB_ORIGINS.includes(base)) throw new ConfigError(`${key}: base_url must be one of ${RUNNINGHUB_ORIGINS.join(', ')}.`);
+      const cleaned = structuredClone(entry);
+      cleaned.base_url = base;
+      if (cleaned.api_key !== undefined) applySecret(cleaned, cleaned.api_key, `${key}.api_key`);
+      else cleaned.api_key = '';
+      workflow_connections[key] = cleaned;
+    }
+  }
+
+  const workflows = {};
+  if (raw.workflows !== undefined) {
+    if (!isObject(raw.workflows)) throw new ConfigError('workflows must be an object.');
+    const seenWf = new Set();
+    for (const [rawKey, entry] of Object.entries(raw.workflows)) {
+      if (!isObject(entry)) throw new ConfigError(`workflows.${rawKey} must be an object.`);
+      const key = name(rawKey, `workflows.${rawKey}`, seenWf);
+      const connection = text(entry.connection, `${key}.connection`, { required: true, max: 100 });
+      const workflowId = text(entry.workflow_id, `${key}.workflow_id`, { required: true, max: 40 });
+      if (!DIGITS.test(workflowId)) throw new ConfigError(`${key}: workflow_id must contain digits only.`);
+      const outputs = Array.isArray(entry.output_node_ids) ? entry.output_node_ids.map(id => String(id).trim()).filter(Boolean) : [];
+      if (!outputs.length || outputs.some(id => !DIGITS.test(id))) throw new ConfigError(`${key}: output_node_ids must be digit IDs.`);
+      const instance = text(entry.instance_type || 'default', `${key}.instance_type`);
+      if (!INSTANCE_TYPES.includes(instance)) throw new ConfigError(`${key}: invalid instance_type.`);
+      const cleaned = structuredClone(entry);
+      Object.assign(cleaned, {
+        connection,
+        workflow_id: workflowId,
+        description: text(entry.description, `${key}.description`, { max: 4000 }),
+        inputs: validInputs(entry.inputs, `${key}.inputs`),
+        output_node_ids: outputs,
+        instance_type: instance,
+      });
+      workflows[key] = cleaned;
+    }
+  }
+
+  const normalized = structuredClone(raw);
+  normalized.providers = providers;
+  normalized.active_providers = active_providers;
+  if (raw.workflow_connections !== undefined) normalized.workflow_connections = workflow_connections;
+  if (raw.workflows !== undefined) normalized.workflows = workflows;
+  if (typeof normalized.default_provider === 'string') {
+    const def = normalized.default_provider.trim();
+    normalized.default_provider = def && active_providers.includes(def) ? def : '';
+  }
+  return normalized;
+}
+
+function buildImportResult(existingConfig, importedRaw, mode) {
+  if (mode !== 'merge' && mode !== 'replace') {
+    throw new ConfigError('Import mode must be "merge" or "replace".');
+  }
+  const imported = validateImportedConfig(importedRaw);
+  const oldProviders = isObject(existingConfig.providers) ? existingConfig.providers : {};
+  const oldActive = Array.isArray(existingConfig.active_providers)
+    ? existingConfig.active_providers.filter(n => Object.hasOwn(oldProviders, n))
+    : [];
+  const oldConnections = isObject(existingConfig.workflow_connections) ? existingConfig.workflow_connections : {};
+  const oldWorkflows = isObject(existingConfig.workflows) ? existingConfig.workflows : {};
+
+  if (mode === 'replace') {
+    const next = structuredClone(imported);
+    const added = Object.keys(next.providers).filter(k => !Object.hasOwn(oldProviders, k));
+    const updated = Object.keys(next.providers).filter(k => Object.hasOwn(oldProviders, k));
+    const removed = Object.keys(oldProviders).filter(k => !Object.hasOwn(next.providers, k));
+    const nextWorkflows = isObject(next.workflows) ? next.workflows : {};
+    const addedWorkflows = Object.keys(nextWorkflows).filter(k => !Object.hasOwn(oldWorkflows, k));
+    const defaultProvider = typeof next.default_provider === 'string' && next.active_providers.includes(next.default_provider)
+      ? next.default_provider
+      : (next.active_providers[0] ?? null);
+    return {
+      next,
+      summary: {
+        mode,
+        added_providers: added,
+        updated_providers: updated,
+        preserved_providers: [],
+        removed_providers: removed,
+        added_workflows: addedWorkflows,
+        active_providers: next.active_providers,
+        default_provider: defaultProvider,
+      },
+    };
+  }
+
+  // Merge mode: preserve existing local providers, secrets, and workflows while adopting imported entries.
+  const next = structuredClone(existingConfig);
+  const providers = structuredClone(oldProviders);
+  const added = [];
+  const updated = [];
+  for (const [key, entry] of Object.entries(imported.providers)) {
+    if (Object.hasOwn(providers, key) && isObject(providers[key])) {
+      const merged = { ...providers[key], ...entry };
+      const existingKey = typeof providers[key].api_key === 'string' ? providers[key].api_key.trim() : '';
+      const importedKey = typeof entry.api_key === 'string' ? entry.api_key.trim() : '';
+      if (existingKey && (!importedKey || isMaskedSecretPlaceholder(importedKey))) {
+        merged.api_key = providers[key].api_key;
+      }
+      providers[key] = merged;
+      updated.push(key);
+    } else {
+      const cleanEntry = structuredClone(entry);
+      if (isMaskedSecretPlaceholder(cleanEntry.api_key)) cleanEntry.api_key = '';
+      providers[key] = cleanEntry;
+      added.push(key);
+    }
+  }
+  const preserved = Object.keys(oldProviders).filter(k => !Object.hasOwn(imported.providers, k));
+  next.providers = providers;
+  next.active_providers = [...new Set([...oldActive, ...imported.active_providers])].filter(k => Object.hasOwn(providers, k));
+
+  const existingDefault = typeof next.default_provider === 'string' ? next.default_provider.trim() : '';
+  const importedDefault = typeof imported.default_provider === 'string' ? imported.default_provider.trim() : '';
+  if (!existingDefault || !next.active_providers.includes(existingDefault)) {
+    next.default_provider = importedDefault && next.active_providers.includes(importedDefault) ? importedDefault : '';
+  }
+
+  const connections = structuredClone(oldConnections);
+  if (isObject(imported.workflow_connections)) {
+    for (const [key, entry] of Object.entries(imported.workflow_connections)) {
+      if (Object.hasOwn(connections, key) && isObject(connections[key])) {
+        const merged = { ...connections[key], ...entry };
+        const existingKey = typeof connections[key].api_key === 'string' ? connections[key].api_key.trim() : '';
+        const importedKey = typeof entry.api_key === 'string' ? entry.api_key.trim() : '';
+        if (existingKey && (!importedKey || isMaskedSecretPlaceholder(importedKey))) {
+          merged.api_key = connections[key].api_key;
+        }
+        connections[key] = merged;
+      } else {
+        const cleanEntry = structuredClone(entry);
+        if (isMaskedSecretPlaceholder(cleanEntry.api_key)) cleanEntry.api_key = '';
+        connections[key] = cleanEntry;
+      }
+    }
+  }
+  if (Object.keys(connections).length) next.workflow_connections = connections;
+
+  const workflows = structuredClone(oldWorkflows);
+  const addedWorkflows = [];
+  if (isObject(imported.workflows)) {
+    for (const [key, entry] of Object.entries(imported.workflows)) {
+      if (!Object.hasOwn(workflows, key)) addedWorkflows.push(key);
+      workflows[key] = structuredClone(entry);
+    }
+  }
+  if (Object.keys(workflows).length) next.workflows = workflows;
+  if (!next.active_workflow && typeof imported.active_workflow === 'string' && Object.hasOwn(workflows, imported.active_workflow)) {
+    next.active_workflow = imported.active_workflow;
+  }
+
+  for (const field of ['output_dir', 'cache_dir', 'retry_on_failure', 'retry_count', 'complexity', 'show_provider_pill']) {
+    if (next[field] === undefined && imported[field] !== undefined) next[field] = imported[field];
+  }
+
+  const resolvedDefault = typeof next.default_provider === 'string' && next.active_providers.includes(next.default_provider)
+    ? next.default_provider
+    : (next.active_providers[0] ?? null);
+  return {
+    next,
+    summary: {
+      mode,
+      added_providers: added,
+      updated_providers: updated,
+      preserved_providers: preserved,
+      removed_providers: [],
+      added_workflows: addedWorkflows,
+      active_providers: next.active_providers,
+      default_provider: resolvedDefault,
+    },
+  };
+}
+
+function buildExportCopy(path, config, includeSecrets) {
+  const payload = structuredClone(isObject(config) ? config : { providers: {}, active_providers: [] });
+  if (!includeSecrets) {
+    if (isObject(payload.providers)) {
+      for (const entry of Object.values(payload.providers)) {
+        if (isObject(entry) && typeof entry.api_key === 'string') entry.api_key = '';
+      }
+    }
+    if (isObject(payload.workflow_connections)) {
+      for (const entry of Object.values(payload.workflow_connections)) {
+        if (isObject(entry) && typeof entry.api_key === 'string') entry.api_key = '';
+      }
+    }
+  }
+  const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  return {
+    filename: `providers-copy-${stamp}${includeSecrets ? '-full' : '-sanitized'}.json`,
+    exported_at: new Date().toISOString(),
+    includes_secrets: includeSecrets,
+    source_path: path,
+    note: 'This is an exported copy of providers.json. Editing this copy does not modify the active local Fmage configuration until applied.',
+    payload,
+  };
+}
 
 async function respond(task) {
   try {
@@ -473,16 +724,25 @@ export function registerConfigRoutes(ctx, api) {
     path: MODELS_ROUTE, methods: ['POST'], requestBody: 'buffered',
     fetch: request => respond(async () => api.listModels(await jsonBody(request))),
   });
+  ctx.connection.fetch.register({
+    path: EXPORT_ROUTE, methods: ['POST'], requestBody: 'buffered',
+    fetch: request => respond(async () => api.exportCopy(await jsonBody(request))),
+  });
+  ctx.connection.fetch.register({
+    path: IMPORT_ROUTE, methods: ['POST'], requestBody: 'buffered',
+    fetch: request => respond(async () => api.applyImport(await jsonBody(request))),
+  });
 }
 
 /** Config operations used by the Fetch routes; `path` is fixed at construction. */
 export function createConfigApi(path, options = {}) {
   const fetchImpl = options.fetch ?? globalThis.fetch;
+  const meta = { source: options.source || 'host-default' };
   let queue = Promise.resolve();
   const serial = task => { const run = queue.then(task, task); queue = run.catch(() => {}); return run; };
   return {
     path,
-    async read() { return view(path, await load(path)); },
+    async read() { return view(path, await load(path), meta); },
     listModels(body) { return listProviderModels(path, body, { fetch: fetchImpl }); },
     update(body) {
       return serial(async () => {
@@ -491,7 +751,7 @@ export function createConfigApi(path, options = {}) {
         if (body.revision !== current.revision) throw new ConfigError('providers.json changed on disk; reload before saving.', 409);
         const next = applyUpdate(current.config, body.changes);
         await save(path, current, next);
-        return view(path, await load(path));
+        return view(path, await load(path), meta);
       });
     },
     async reveal(body) {
@@ -501,6 +761,43 @@ export function createConfigApi(path, options = {}) {
       if (!isObject(table) || !isObject(table[body.name])) throw new ConfigError('Unknown entry.', 404);
       const value = table[body.name].api_key;
       return { api_key: typeof value === 'string' ? value : '' };
+    },
+    async exportCopy(body = {}) {
+      if (body !== undefined && !isObject(body)) throw new ConfigError('Export request must be a JSON object.');
+      const { config } = await load(path);
+      return buildExportCopy(path, config, body?.include_secrets === true);
+    },
+    applyImport(body = {}) {
+      return serial(async () => {
+        if (!isObject(body)) throw new ConfigError('Import request must be a JSON object.');
+        const current = await load(path);
+        if (body.revision !== current.revision) {
+          throw new ConfigError('providers.json changed on disk; reload before applying imported config.', 409);
+        }
+        const mode = body.mode === undefined ? 'merge' : body.mode;
+        const dryRun = body.dry_run === true;
+        const { next, summary } = buildImportResult(current.config, body.config, mode);
+        if (dryRun) {
+          return {
+            dry_run: true,
+            target_path: path,
+            config_source: meta.source,
+            mode,
+            summary,
+            preview_view: view(path, { exists: true, revision: current.revision, config: next }, meta),
+          };
+        }
+        await save(path, current, next);
+        return {
+          dry_run: false,
+          target_path: path,
+          config_source: meta.source,
+          mode,
+          summary,
+          backup_created: current.exists,
+          view: view(path, await load(path), meta),
+        };
+      });
     },
   };
 }

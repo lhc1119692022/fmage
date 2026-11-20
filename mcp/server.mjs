@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { access, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { access, copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { createWorkflowService, workflowTools } from "./workflows.mjs";
@@ -48,13 +48,107 @@ const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // The host that launches this server names its data directory; there is no
 // default. FMAGE_CONFIG still points at one exact file for a manual override.
 const DATA_HOME = nonEmptyString(process.env.FMAGE_DATA_HOME);
-const CONFIG_PATH =
-  nonEmptyString(process.env.FMAGE_CONFIG) || (DATA_HOME ? join(DATA_HOME, "providers.json") : null);
+const EXPLICIT_CONFIG_PATH = nonEmptyString(process.env.FMAGE_CONFIG);
+const CONFIG_SOURCE = EXPLICIT_CONFIG_PATH ? "FMAGE_CONFIG" : "FMAGE_DATA_HOME";
+const CONFIG_PATH = EXPLICIT_CONFIG_PATH || (DATA_HOME ? join(DATA_HOME, "providers.json") : null);
 if (!CONFIG_PATH) {
   process.stderr.write(
     "Fmage: FMAGE_DATA_HOME is not set; the launching host must name its data directory.\n",
   );
   process.exit(1);
+}
+// When running inside a Fmage-managed immutable runtime directory, hold a PID
+// lease so concurrent upgrades never remove this directory while a chat is open.
+const RUNTIME_RELEASE_MARKER = join(PLUGIN_ROOT, ".fmage-runtime-release.json");
+const RUNTIME_LEASE_TOKEN = `${process.pid}-${randomBytes(4).toString("hex")}`;
+let runtimeLeasePath = null;
+let runtimeLeaseTimer = null;
+function acquireRuntimeLease() {
+  try {
+    if (!existsSync(RUNTIME_RELEASE_MARKER)) return;
+    const leasesDir = join(PLUGIN_ROOT, ".leases");
+    mkdirSync(leasesDir, { recursive: true });
+    runtimeLeasePath = join(leasesDir, `${RUNTIME_LEASE_TOKEN}.json`);
+    const startedAt = new Date().toISOString();
+    const writeLease = () => {
+      if (!runtimeLeasePath) return;
+      try {
+        writeFileSync(
+          runtimeLeasePath,
+          JSON.stringify({
+            pid: process.pid,
+            startedAt,
+            heartbeatAt: new Date().toISOString(),
+            pluginRoot: PLUGIN_ROOT,
+          }) + "\n",
+          "utf8",
+        );
+      } catch {
+        // Best-effort heartbeat; avoid crashing an active chat if lease dir is read-only.
+      }
+    };
+    writeLease();
+    runtimeLeaseTimer = setInterval(writeLease, 60_000);
+    runtimeLeaseTimer.unref();
+  } catch {
+    runtimeLeasePath = null;
+  }
+}
+function releaseRuntimeLeaseSync() {
+  if (runtimeLeaseTimer) {
+    clearInterval(runtimeLeaseTimer);
+    runtimeLeaseTimer = null;
+  }
+  if (!runtimeLeasePath) return;
+  try {
+    unlinkSync(runtimeLeasePath);
+  } catch {
+    // Already removed or read-only.
+  }
+  runtimeLeasePath = null;
+}
+acquireRuntimeLease();
+
+// Track active paid/long-running jobs so DeepSeek hot-reload avoids unloading mid-request.
+const ACTIVE_JOBS_PATH = DATA_HOME ? join(DATA_HOME, ".fmage-active-jobs.json") : null;
+let activeJobCount = 0;
+function syncActiveJobsMarkerSync() {
+  if (!ACTIVE_JOBS_PATH) return;
+  try {
+    if (activeJobCount <= 0) {
+      try {
+        const existing = JSON.parse(readFileSync(ACTIVE_JOBS_PATH, "utf8"));
+        if (existing?.pid === process.pid) unlinkSync(ACTIVE_JOBS_PATH);
+      } catch {
+        // Missing or owned by another process.
+      }
+      return;
+    }
+    mkdirSync(dirname(ACTIVE_JOBS_PATH), { recursive: true });
+    writeFileSync(
+      ACTIVE_JOBS_PATH,
+      JSON.stringify({
+        pid: process.pid,
+        activeCount: activeJobCount,
+        updatedAt: new Date().toISOString(),
+      }) + "\n",
+      "utf8",
+    );
+  } catch {
+    // Non-fatal marker failure.
+  }
+}
+function cleanupRuntimeMarkersSync() {
+  activeJobCount = 0;
+  syncActiveJobsMarkerSync();
+  releaseRuntimeLeaseSync();
+}
+process.on("exit", cleanupRuntimeMarkersSync);
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => {
+    cleanupRuntimeMarkersSync();
+    process.exit(0);
+  });
 }
 // Only a host that ships the Fmage sidebar sets this. Elsewhere there is no
 // markup argument, and sidebar layers and originals are never read.
@@ -575,8 +669,66 @@ function batchStatusFromCounts(completedCount, pendingCount, failedCount, partia
   return "failed";
 }
 
+function isExecutablePathSync(candidate) {
+  try {
+    const info = statSync(candidate);
+    if (!info.isFile()) return false;
+    if (process.platform === "win32") return true;
+    accessSync(candidate, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveExecutableOnPathSync(command, envPath = process.env.PATH || "") {
+  if (!command) return null;
+  const hasSeparator = command.includes("/") || command.includes("\\") || isAbsolute(command);
+  if (hasSeparator) {
+    return isExecutablePathSync(command) ? command : null;
+  }
+  const pathEntries = String(envPath).split(delimiter).filter(Boolean);
+  const extensions =
+    process.platform === "win32"
+      ? (extname(command)
+          ? [""]
+          : (process.env.PATHEXT || ".EXE;.CMD;.BAT;.COM").split(";").filter(Boolean))
+      : [""];
+  for (const directory of pathEntries) {
+    for (const extension of extensions) {
+      const candidate = join(directory, `${command}${extension}`);
+      if (isExecutablePathSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+let cachedAutoPythonCommand = null;
 function pythonCommand() {
-  return nonEmptyString(process.env.FMAGE_PYTHON) || nonEmptyString(process.env.PYTHON) || "python";
+  const explicit = nonEmptyString(process.env.FMAGE_PYTHON) || nonEmptyString(process.env.PYTHON);
+  if (explicit) return explicit;
+  if (cachedAutoPythonCommand && resolveExecutableOnPathSync(cachedAutoPythonCommand)) {
+    return cachedAutoPythonCommand;
+  }
+  const candidates =
+    process.platform === "win32"
+      ? ["python", "python3"]
+      : [
+          "python3",
+          "/opt/homebrew/bin/python3",
+          "/usr/local/bin/python3",
+          "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
+          "/usr/bin/python3",
+          "python",
+        ];
+  for (const candidate of candidates) {
+    const resolved = resolveExecutableOnPathSync(candidate);
+    if (resolved) {
+      cachedAutoPythonCommand = resolved;
+      return resolved;
+    }
+  }
+  return process.platform === "win32" ? "python" : "python3";
 }
 
 async function readProviderConfig() {
@@ -688,8 +840,14 @@ function resolveProviderName(config, requestedProvider) {
     );
   }
 
+  const availableProviders = Object.keys(config.providers || {});
+  const activeSummary = activeProviders.length ? activeProviders.join(", ") : "(none)";
+  const availableSummary = availableProviders.length ? availableProviders.join(", ") : "(none)";
   throw new Error(
-    `Provider "${requested}" does not exist in ${CONFIG_PATH} and did not match any active_providers entry.`,
+    `Provider "${requested}" does not exist in active config ${normalizeDisplayPath(CONFIG_PATH)} ` +
+      `(source: ${CONFIG_SOURCE}) and did not match any active_providers entry. ` +
+      `Enabled providers: ${activeSummary}; configured providers: ${availableSummary}. ` +
+      `If you edited an exported copy of providers.json, apply it to the active local config path above.`,
   );
 }
 
@@ -783,11 +941,79 @@ function appendBoundedOutput(current, chunk, streamName, child) {
   return current + chunk;
 }
 
+function makeRuntimeError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  error.fatal_runtime = true;
+  return error;
+}
+
+function diagnoseProcessLaunch(command, argv, childEnv, fallbackError = null) {
+  let cwdStat = null;
+  try {
+    cwdStat = statSync(PLUGIN_ROOT);
+  } catch {
+    cwdStat = null;
+  }
+  if (!cwdStat || !cwdStat.isDirectory()) {
+    return makeRuntimeError(
+      "FMAGE_PLUGIN_DIR_MISSING",
+      `当前聊天使用的旧版 Fmage 插件目录已被清理或移动 (${normalizeDisplayPath(PLUGIN_ROOT)})。` +
+        `请开启新聊天以加载新版插件，或重新运行 Fmage 本地运行时刷新。` +
+        (fallbackError ? ` [底层错误: ${errorMessage(fallbackError)}]` : ""),
+    );
+  }
+
+  const scriptArg = Array.isArray(argv) && typeof argv[0] === "string" ? argv[0] : "";
+  if (scriptArg && (scriptArg.endsWith(".py") || scriptArg.endsWith(".mjs"))) {
+    let scriptStat = null;
+    try {
+      scriptStat = statSync(scriptArg);
+    } catch {
+      scriptStat = null;
+    }
+    if (!scriptStat || !scriptStat.isFile()) {
+      return makeRuntimeError(
+        "FMAGE_SCRIPT_MISSING",
+        `Fmage 运行脚本不存在 (${normalizeDisplayPath(scriptArg)})，当前插件目录可能已被清理或不完整。` +
+          `请开启新聊天以加载新版插件，或重新安装。` +
+          (fallbackError ? ` [底层错误: ${errorMessage(fallbackError)}]` : ""),
+      );
+    }
+  }
+
+  const resolvedExe = resolveExecutableOnPathSync(command, childEnv?.PATH ?? process.env.PATH ?? "");
+  if (!resolvedExe) {
+    return makeRuntimeError(
+      "FMAGE_PYTHON_UNAVAILABLE",
+      `未找到可执行的 Python 解释器 ("${command}")。` +
+        `请检查 FMAGE_PYTHON 配置、确保当前机器已安装 Python 3，或重新运行安装自检。` +
+        (fallbackError ? ` [底层错误: ${errorMessage(fallbackError)}]` : ""),
+    );
+  }
+
+  if (fallbackError) {
+    if (fallbackError.code === "EACCES" || fallbackError.code === "EPERM") {
+      return makeRuntimeError(
+        "FMAGE_PYTHON_NOT_EXECUTABLE",
+        `Python 解释器没有执行权限 ("${command}")：${errorMessage(fallbackError)}`,
+      );
+    }
+    return fallbackError;
+  }
+  return null;
+}
+
 function runProcess(command, argv, extraEnv = {}, options = {}) {
+  const childEnv = { ...process.env, ...extraEnv };
+  const preflightError = diagnoseProcessLaunch(command, argv, childEnv);
+  if (preflightError) {
+    return Promise.reject(preflightError);
+  }
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(command, argv, {
       cwd: PLUGIN_ROOT,
-      env: { ...process.env, ...extraEnv },
+      env: childEnv,
       windowsHide: true,
       shell: false,
     });
@@ -829,7 +1055,9 @@ function runProcess(command, argv, extraEnv = {}, options = {}) {
         pendingError = error;
       }
     });
-    child.on("error", rejectOnce);
+    child.on("error", (error) => {
+      rejectOnce(diagnoseProcessLaunch(command, argv, childEnv, error) ?? error);
+    });
     child.on("close", (code) => {
       if (pendingError) {
         rejectOnce(pendingError);
@@ -895,7 +1123,10 @@ function regressionResultText(result) {
   const original = Array.isArray(result.original_size) ? result.original_size : [];
   const finalSize = Array.isArray(result.output_size) ? result.output_size : [];
   const lines = ["处理完成。"];
-  if (output) lines.push(`- 输出：[${output.split("/").pop()}](${output})`);
+  if (output) {
+    const destination = markdownPath(output) || output;
+    lines.push(`- 输出：[${output.split("/").pop()}](${destination})`);
+  }
   if (finalSize.length === 2) {
     const originalText = original.length === 2 ? `（原图 ${original[0]} × ${original[1]}）` : "";
     lines.push(`- 尺寸：${finalSize[0]} × ${finalSize[1]}${originalText}`);
@@ -1520,7 +1751,8 @@ async function codexAnnotation(jobs, provider, tempDir) {
       { PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" },
       { timeoutSeconds: 60 },
     );
-  } catch {
+  } catch (error) {
+    if (error?.fatal_runtime) throw error;
     return unconfirmed;
   }
   if (result?.status === "applied") {
@@ -4266,6 +4498,10 @@ async function providerStatus(requestedProvider) {
   const configuredDefault = nonEmptyString(provider.config.default_provider);
   const status = {
     config_path: CONFIG_PATH,
+    config_source: CONFIG_SOURCE,
+    plugin_root: PLUGIN_ROOT,
+    python_command: pythonCommand(),
+    node_executable: process.execPath,
     active_provider: provider.config.active_provider,
     active_providers: activeProviders,
     default_provider: configuredDefault && activeProviders.includes(configuredDefault)
@@ -4313,8 +4549,38 @@ async function providerStatus(requestedProvider) {
   return status;
 }
 
+async function withActiveJob(toolName, args, task) {
+  const isWorkTool =
+    !args?.dry_run &&
+    [
+      TOOL_GENERATE,
+      TOOL_EDIT,
+      TOOL_GENERATE_BATCH,
+      TOOL_EDIT_BATCH,
+      TOOL_GENERATE_SVG,
+      TOOL_GENERATE_GIF,
+      TOOL_DECOMPOSE,
+      TOOL_REGRESS,
+      "workflow_image",
+    ].includes(toolName) &&
+    !(toolName === "workflow_image" && ["list", "set_default"].includes(args?.operation));
+  if (!isWorkTool) return task();
+  activeJobCount += 1;
+  syncActiveJobsMarkerSync();
+  try {
+    return await task();
+  } finally {
+    activeJobCount = Math.max(0, activeJobCount - 1);
+    syncActiveJobsMarkerSync();
+  }
+}
+
 async function handleToolCall(id, params) {
   params = { ...(params ?? {}), arguments: withoutInternalMarkers(params?.arguments) };
+  return withActiveJob(params?.name, params?.arguments, () => dispatchToolCall(id, params));
+}
+
+async function dispatchToolCall(id, params) {
   if (params?.name === 'workflow_image') {
     const result = await workflowService(params.arguments ?? {});
     sendResult(id, {content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result});
@@ -4491,7 +4757,8 @@ async function handleToolCall(id, params) {
             `Base URL: ${status.base_url}\n` +
             `API key configured: ${status.api_key_configured}\n` +
             `Complexity: ${status.complexity.setting} (applied: ${status.complexity.applied ?? "not sent"})\n` +
-            `Config: ${status.config_path}`,
+            `Config: ${status.config_path} (${status.config_source})\n` +
+            `Runtime: ${status.plugin_root}`,
         },
       ],
       structuredContent: status,

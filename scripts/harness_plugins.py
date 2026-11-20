@@ -12,9 +12,28 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from runtime_store import (  # noqa: E402
+    EXPECTED_MCP_TOOL_NAMES,
+    active_jobs_running,
+    fmage_local_root,
+    is_executable_file,
+    normalize_file_dependency_path,
+    prune_unused_runtimes,
+    resolve_node_executable,
+    resolve_python_executable,
+    stage_runtime_version,
+    verify_mcp_end_to_end,
+    write_runtime_target,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ("fmage", "fmage-direct", "fmage-config", "fmage-workflow", "fmage-image-regression", "fmage-svg", "fmage-gif", "fmage-seedream-layers")
@@ -52,7 +71,11 @@ MCP_TOOL_COUNT = 11
 
 
 def local_root() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "Fmage"
+    return fmage_local_root()
+
+
+def deepseek_runtime_target_path() -> Path:
+    return local_root() / "deepseek" / "runtime-target.json"
 
 
 def state_path() -> Path:
@@ -303,6 +326,11 @@ def retire_vscode(state: dict, backup_root: Path) -> list[str]:
     return removed
 
 
+def _is_junction(path: Path) -> bool:
+    check = getattr(path, "is_junction", None)
+    return bool(check()) if callable(check) else False
+
+
 def deepseek_installation_errors(files: dict[str, bytes], profile: Path, package: Path) -> list[str]:
     config = read_json(profile / "package.json")
     installed = profile / "node_modules/dsh-fmage"
@@ -310,9 +338,12 @@ def deepseek_installation_errors(files: dict[str, bytes], profile: Path, package
     if "dsh-fmage" not in config.get("dsh", {}).get("profile", {}).get("bundles", []):
         failures.append("DeepSeek Desktop bundle is not enabled")
     spec = config.get("dependencies", {}).get("dsh-fmage", "")
-    if spec.replace("\\", "/") != "file:" + package.as_posix():
+    spec_path = normalize_file_dependency_path(spec)
+    exact_match = spec.replace("\\", "/") == "file:" + package.as_posix()
+    resolved_match = spec_path is not None and spec_path == package.resolve()
+    if not (exact_match or resolved_match):
         failures.append("DeepSeek Desktop must use the current private TGZ dependency, not link:")
-    if installed.is_symlink() or installed.is_junction() or installed.resolve() != installed.absolute():
+    if installed.is_symlink() or _is_junction(installed) or installed.resolve() != installed.absolute():
         failures.append("DeepSeek Desktop requires a physical profile-local package; linked packages are not supported")
     elif sync_payload(files, installed, True):
         failures.append("DeepSeek Desktop installed package differs from the repository payload")
@@ -349,6 +380,11 @@ def deepseek_runtime(settings: dict) -> DeepSeekRuntime:
             raise RuntimeError("DeepSeek source pnpm must match the repository's packageManager pin.")
         node = shutil.which("node")
         if node is None:
+            try:
+                node = str(resolve_node_executable())
+            except RuntimeError:
+                node = None
+        if node is None:
             raise RuntimeError("Node.js is required for the DeepSeek source runtime.")
         # Match the source launcher's cwd and tsx preload; never use a global dsh.
         command = [node, "--import", "tsx/esm"]
@@ -363,8 +399,17 @@ def deepseek_runtime(settings: dict) -> DeepSeekRuntime:
             f"Registered DeepSeek Desktop CLI is missing: {cli}. "
             "For a source launcher, register its repository with --register-deepseek-source."
         )
-    resources = cli.resolve().parents[3]
-    executable = resources.parent / "DeepSeek Harness.exe"
+    resolved_cli = cli.resolve()
+    app_bundle = next((parent for parent in resolved_cli.parents if parent.name.endswith(".app")), None)
+    if app_bundle is not None:
+        resources = app_bundle / "Contents/Resources"
+        macos_dir = app_bundle / "Contents/MacOS"
+        executable = macos_dir / "DeepSeek Harness"
+        if not executable.is_file() and macos_dir.is_dir():
+            executable = next((p for p in sorted(macos_dir.iterdir()) if is_executable_file(p)), executable)
+    else:
+        resources = resolved_cli.parents[3]
+        executable = resources.parent / "DeepSeek Harness.exe"
     unpacked_anchor = resources / "app/dsh/node_modules/@deepseek-ai/dsh/package.json"
     asar_anchor = resources / "app.asar/dsh/node_modules/@deepseek-ai/dsh/package.json"
     if not executable.is_file() or not (unpacked_anchor.is_file() or (resources / "app.asar").is_file()):
@@ -493,6 +538,14 @@ def install_deepseek_hot(files: dict[str, bytes], profile: Path, runtime: DeepSe
     installed = profile / "node_modules/dsh-fmage"
     if runtime_receipt(installed) is None:
         return "cold"
+    data_home = profile.resolve().parent.parent / "fmage"
+    busy = active_jobs_running(data_home)
+    if busy is not None:
+        raise RuntimeError(
+            f"An active Fmage image/workflow request is running in DeepSeek Desktop "
+            f"(pid={busy.get('pid')}, active={busy.get('activeCount')}); "
+            "wait for it to finish before hot-reloading so the request is not interrupted."
+        )
     version = json.loads(files[".fmage-build.json"])["version"]
     rollback = local_root() / "backups" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     for name in ("package.json", "pnpm-lock.yaml", "cordis.patch.yml"):
@@ -524,10 +577,11 @@ def run_deepseek_pnpm(profile: Path, runtime: DeepSeekRuntime, package: Path) ->
     rollback = local_root() / "backups" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     for name in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "cordis.patch.yml"):
         backup(profile / name, rollback)
-    # Source pnpm may need registry metadata for policy checks on existing
-    # dependencies, even when the Fmage tarball is local. Do not disable those
-    # checks or automatically retry a failed installation.
-    cache_policy = "--prefer-offline" if runtime.kind == "source" else "--offline"
+    # Both Electron and source pnpm verify lockfiles against supply-chain
+    # policies on existing profile dependencies, even when the Fmage tarball
+    # is local. Prefer local cache while allowing missing registry metadata to
+    # resolve; never disable policy checks or automatically retry failures.
+    cache_policy = "--prefer-offline"
     result = subprocess.run([*runtime.cli, "plugin", "--profile", "desktop", "add",
                              "file:" + package.as_posix(), cache_policy, "--ignore-scripts"],
                             cwd=runtime.cwd, env=deepseek_environment(profile), check=False)
@@ -553,17 +607,39 @@ def verify_deepseek_loader(runtime: DeepSeekRuntime, profile: Path) -> None:
             str(runtime.anchor), str(profile), temporary,
         ], cwd=runtime.cwd, env=environment,
             capture_output=True, text=True, encoding="utf-8", timeout=45, check=False)
-    if result.returncode or '"nativeProfileLoader":true' not in result.stdout:
-        raise RuntimeError(f"DeepSeek native profile activation probe failed: {result.stderr or result.stdout}")
-    print(f"DeepSeek {runtime.kind} isolated native profile activation verified: {len(SKILLS)} skills, {MCP_TOOL_COUNT} MCP tools (not the live desktop process)")
-    graph_temp = Path(temporary) / "client-graph"
-    graph = subprocess.run([
-        *runtime.probe, str(ROOT / "tests/deepseek_client_graph.mjs"),
-        str(runtime.anchor), str(profile), str(graph_temp),
-    ], cwd=runtime.cwd, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=45, check=False)
-    if graph.returncode or '"clientModuleRow":"dsh-fmage"' not in graph.stdout:
-        raise RuntimeError(f"DeepSeek settings page is not discovered by the client module graph: {graph.stderr or graph.stdout}")
-    print("DeepSeek settings page verified: client module row dsh-fmage -> client.js")
+        if result.returncode or '"nativeProfileLoader":true' not in result.stdout:
+            raise RuntimeError(f"DeepSeek native profile activation probe failed: {result.stderr or result.stdout}")
+        print(f"DeepSeek {runtime.kind} isolated native profile activation verified: {len(SKILLS)} skills, {MCP_TOOL_COUNT} MCP tools (not the live desktop process)")
+        graph_temp = Path(temporary) / "client-graph"
+        graph = subprocess.run([
+            *runtime.probe, str(ROOT / "tests/deepseek_client_graph.mjs"),
+            str(runtime.anchor), str(profile), str(graph_temp),
+        ], cwd=runtime.cwd, env=environment, capture_output=True, text=True, encoding="utf-8", timeout=45, check=False)
+        if graph.returncode or '"clientModuleRow":"dsh-fmage"' not in graph.stdout:
+            raise RuntimeError(f"DeepSeek settings page is not discovered by the client module graph: {graph.stderr or graph.stdout}")
+        print("DeepSeek settings page verified: client module row dsh-fmage -> client.js")
+
+
+def verify_deepseek_mcp_dry_run(installed: Path, *, node: Path | None = None, python: Path | None = None) -> dict:
+    """Verify the installed DeepSeek Desktop launcher offline through generate + local edit dry-run."""
+    node_exe = node or resolve_node_executable()
+    python_exe = python or resolve_python_executable()
+    launcher = installed / "mcp" / "launch.mjs"
+    if not launcher.is_file():
+        raise RuntimeError(f"Installed DeepSeek Desktop MCP launcher is missing: {launcher}")
+    env = {"FMAGE_SIDEBAR": "1", "FMAGE_PYTHON": str(python_exe)}
+    report = verify_mcp_end_to_end(
+        [str(node_exe), str(launcher)],
+        cwd=installed,
+        env=env,
+        expected_tools=EXPECTED_MCP_TOOL_NAMES,
+        label=f"DeepSeek installed Fmage ({installed.name})",
+    )
+    print(
+        f"DeepSeek Desktop offline dry-run verified: text2img + local-image edit "
+        f"(runtime={report.get('plugin_root')}, python={report.get('python_command')})"
+    )
+    return report
 
 
 def deepseek_runtime_status(installed: Path, files: dict[str, bytes]) -> str:
@@ -612,20 +688,65 @@ def refresh_registered(*, check_only: bool = False) -> None:
             raise RuntimeError(f"Unsupported registered host: {host}")
         target = Path(settings["path"])
         files = payload()
+        build_meta = json.loads(files[".fmage-build.json"])
+        version = build_meta["version"]
+        sha256 = build_meta["sha256"]
         changes = sync_payload(files, target, check_only)
         if check_only and changes:
             failures.append(f"{host}: {len(changes)} outdated files")
+        node_exe = resolve_node_executable()
+        python_exe = resolve_python_executable()
+        staged_release_id: str | None = None
+        staged_dir: Path | None = None
+        target_file = deepseek_runtime_target_path()
+        previous_target_bytes = target_file.read_bytes() if target_file.is_file() else None
         if not check_only:
+            # Stage into an immutable version directory and verify offline generate/edit
+            # dry-run BEFORE unloading or replacing the live DeepSeek Desktop package.
+            staged_dir, staged_meta = stage_runtime_version(ROOT, version=version)
+            staged_release_id = staged_meta["release_id"]
+            try:
+                verify_mcp_end_to_end(
+                    [str(node_exe), str(staged_dir / "mcp" / "server.mjs")],
+                    cwd=staged_dir,
+                    env={"FMAGE_SIDEBAR": "1", "FMAGE_PYTHON": str(python_exe)},
+                    expected_tools=EXPECTED_MCP_TOOL_NAMES,
+                    label=f"DeepSeek staged runtime ({staged_release_id})",
+                )
+            except Exception:
+                shutil.rmtree(staged_dir, ignore_errors=True)
+                raise
+            write_runtime_target(
+                target_file,
+                runtime_dir=staged_dir,
+                release_id=staged_release_id,
+                version=version,
+                sha256=sha256,
+                node=node_exe,
+                python=python_exe,
+            )
             package = build_archive(files, Path(state["packages"]))
-            print(f"{host} plugin synchronized: {target}; package: {package}")
+            print(f"{host} plugin synchronized: {target}; package: {package}; runtime: {staged_dir}")
         elif not changes:
             print(f"{host} plugin matches repository: {target}")
         verify_archive(files, Path(state["packages"]))
         profile = Path(settings["profile"])
         installed = profile / "node_modules/dsh-fmage"
-        package = Path(state["packages"]) / f"dsh-fmage-{json.loads(files['.fmage-build.json'])['version']}.tgz"
+        package = Path(state["packages"]) / f"dsh-fmage-{version}.tgz"
         if not check_only:
-            mode = install_deepseek_hot(files, profile, deepseek, package)
+            try:
+                mode = install_deepseek_hot(files, profile, deepseek, package)
+                if mode == "cold":
+                    install_deepseek(files, profile, deepseek, package)
+            except Exception:
+                # Roll back the staged target pointer so failed installs leave no stale target.
+                if previous_target_bytes is not None:
+                    atomic_write(target_file, previous_target_bytes)
+                elif target_file.is_file():
+                    target_file.unlink(missing_ok=True)
+                if staged_dir is not None:
+                    shutil.rmtree(staged_dir, ignore_errors=True)
+                raise
             hot_verified = hot_verified or mode == "hot"
             print("DeepSeek Desktop install path: " + (
                 "hot reload through the running host (host half; client.js changes need an app restart)"
@@ -635,6 +756,13 @@ def refresh_registered(*, check_only: bool = False) -> None:
         print(f"DeepSeek Desktop physical installation checked: {installed}")
         if not problems:
             verify_deepseek_loader(deepseek, profile)
+            verify_deepseek_mcp_dry_run(installed, node=node_exe, python=python_exe)
+        if not check_only and staged_release_id:
+            gc = prune_unused_runtimes(keep_ids={staged_release_id}, max_keep_inactive=1)
+            if gc["in_use"]:
+                print("Preserved previous runtime directory(s) still used by running chats: " + ", ".join(gc["in_use"]))
+            if gc["removed"]:
+                print("Cleaned up unused previous runtime directory(s): " + ", ".join(gc["removed"]))
         print("DeepSeek Desktop runtime " + deepseek_runtime_status(installed, files))
     if failures:
         raise RuntimeError("; ".join(failures))
