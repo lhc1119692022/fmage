@@ -281,7 +281,10 @@ class MidjourneyMcpTests(unittest.TestCase):
     def test_structured_controls_rejected_but_visual_8k_stays_in_prompt(self):
         self.call("generate_image", {"prompt": "apple", "resolution": "4k", "resolution_user_requested": True, "dry_run": True}, error=True)
         self.call("generate_image", {"prompt": "apple", "quality": "high", "dry_run": True}, error=True)
-        self.call("generate_image", {"prompt": "apple", "aspect": "16:9", "dry_run": True}, error=True)
+        self.call("generate_image", {"prompt": "apple", "aspect": "16:9", "aspect_user_requested": True, "dry_run": True}, error=True)
+        fallback = self.call("generate_image", {"prompt": "apple", "aspect": "1:1", "dry_run": True, "verbose": True})
+        self.assertEqual(fallback["request"], {"model": PRIMARY, "prompt": "apple"})
+        self.assertTrue(any('Ignored aspect="1:1"' in warning for warning in fallback.get("warnings", [])))
         prompt = "8K超高分辨率画质 --ar 1:1 --q 2"
         result = self.call("generate_image", {"prompt": prompt, "dry_run": True})
         self.assertEqual(result["request"]["prompt"], prompt)

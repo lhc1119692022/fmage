@@ -727,6 +727,7 @@ def resolve_size(args: argparse.Namespace, image_paths: list[Path], primary_inde
     canvas = resolve_canvas(
         size=args.size, aspect=args.aspect, resolution=args.resolution,
         prompt=read_prompt(args),
+        aspect_user_requested=getattr(args, "aspect_user_requested", False),
     )
     return canvas["payload"]["size"], canvas["warnings"]
 
@@ -1540,6 +1541,7 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--prompt-file", help="Path to a UTF-8 prompt file.")
     parser.add_argument("--size", help="Explicit WIDTHxHEIGHT or auto.")
     parser.add_argument("--aspect", help="Aspect ratio such as 1:1, 16:9, 3:4.")
+    parser.add_argument("--aspect-user-requested", action="store_true")
     parser.add_argument("--resolution", help="Seedream tier: 1K, 1.5K or 2K (default); unsupported tiers map downward.")
     parser.add_argument("--quality", choices=["low", "medium", "high", "xhigh", "max", "auto"], default="high")
     parser.add_argument("--moderation", choices=["low", "auto"], default="low")

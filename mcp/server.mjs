@@ -914,6 +914,7 @@ function commonArguments(args, promptFile, provider) {
     appendOption(argv, "--transport", provider.transport);
     appendOption(argv, "--size", args.size);
     appendOption(argv, "--aspect", args.aspect);
+    appendFlag(argv, "--aspect-user-requested", args.aspect_user_requested);
     appendOption(argv, "--resolution", args.resolution);
     appendOption(argv, "--output-format", args.output_format ?? "png");
     appendOption(argv, "--response-format", args.response_format ?? provider.raw.response_format);
@@ -933,6 +934,9 @@ function commonArguments(args, promptFile, provider) {
   }
   appendOption(argv, "--size", args.size);
   appendOption(argv, "--aspect", args.aspect);
+  if (provider.transport === TRANSPORT_SEEDREAM) {
+    appendFlag(argv, "--aspect-user-requested", args.aspect_user_requested);
+  }
   appendOption(argv, "--resolution", args.resolution);
   if (provider.transport !== TRANSPORT_SEEDREAM) {
     appendOption(argv, "--quality", args.quality ?? defaultQualityForProvider(provider));
@@ -1011,6 +1015,9 @@ function asyncImageArguments(args, promptFile, provider) {
   appendOption(argv, "--api-key-env", "FMAGE_ACTIVE_API_KEY");
   appendOption(argv, "--size", args.size);
   appendOption(argv, "--aspect", args.aspect);
+  if (provider.transport === TRANSPORT_SEEDREAM) {
+    appendFlag(argv, "--aspect-user-requested", args.aspect_user_requested);
+  }
   appendOption(argv, "--resolution", args.resolution);
   if (provider.transport === TRANSPORT_OPENAI_IMAGES) {
     appendOption(argv, "--quality", args.quality ?? defaultQualityForProvider(provider));
@@ -1757,9 +1764,13 @@ function enforceModelCapabilityPolicy(args = {}, provider) {
     const result = { ...args };
     if (nonEmptyString(args.aspect)) {
       if (!/(?:^|\s)--ar(?:\s|=)/u.test(args.prompt || "")) {
-        throw new Error("Midjourney aspect belongs in prompt (for example --ar 16:9), not a structured aspect field.");
+        if (args.aspect_user_requested === true) {
+          throw new Error("Midjourney aspect belongs in prompt (for example --ar 16:9), not a structured aspect field.");
+        }
+        result._model_capability_policy_warning =
+          `Ignored aspect="${args.aspect}" because aspect_user_requested was not true; Midjourney conveys aspect through --ar in prompt.`;
       }
-      delete result.aspect; // Explicit --ar always wins, even over a conflicting tool argument.
+      delete result.aspect; // Explicit --ar always wins, and non-user-requested framing defaults are ignored.
     }
     const controls = ["size", "resolution", "quality", "thinking_level", "moderation", "background", "response_format", "output_compression"];
     const unsupported = controls.filter((name) => args[name] !== undefined && args[name] !== null && args[name] !== "auto");
@@ -2439,7 +2450,7 @@ function batchJobs(args, provider = null) {
 function jobArgsFromBatchArgs(args, job) {
   const merged = { ...args, ...job };
   // Consent for a batch default does not authorize a different per-job override.
-  for (const field of ["output_format", "output_compression"]) {
+  for (const field of ["aspect", "output_format", "output_compression"]) {
     const consent = `${field}_user_requested`;
     if (Object.hasOwn(job, field) && job[field] !== args[field] && !Object.hasOwn(job, consent)) {
       merged[consent] = false;
@@ -3562,7 +3573,13 @@ function commonProperties(editing = false) {
     },
     aspect: {
       type: "string",
-      description: "Aspect ratio, such as 1:1, 3:4, or 16:9. For Midjourney keep the ratio in prompt (such as --ar 16:9) and omit this field.",
+      description:
+        "Aspect ratio, such as 1:1, 3:4, or 16:9. Set aspect_user_requested=true only when the user explicitly requested a ratio. Seedream conveys aspect through the prompt, so include the ratio wording in prompt whenever you pass aspect during expansion. For Midjourney keep the ratio in prompt (such as --ar 16:9) and omit this field.",
+    },
+    aspect_user_requested: {
+      type: "boolean",
+      description:
+        "True only when the user explicitly requested an aspect ratio. Omit or leave false for model-chosen framing; prompt-only transports (Seedream/Midjourney) ignore non-user-requested aspect when the prompt has no conflicting ratio.",
     },
     resolution: {
       type: "string",

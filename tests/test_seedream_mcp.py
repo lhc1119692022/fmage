@@ -105,6 +105,49 @@ class SeedreamMcpTests(unittest.TestCase):
         finally:
             session.close()
 
+    def test_aspect_user_requested_and_conflict_handling_via_mcp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for async_mode in (False, True):
+                config = self.config(root, async_mode=async_mode)
+                with self.subTest(async_mode=async_mode):
+                    # Non-user-requested framing aspect without prompt ratio succeeds at 2K with a note.
+                    fallback = self.call(config, "generate_image", {
+                        "prompt": "A cute kitten on sunny grass.",
+                        "aspect": "1:1",
+                        "dry_run": True,
+                        "verbose": True,
+                    })
+                    self.assertEqual(fallback["request"]["size"], "2K")
+                    self.assertEqual(fallback["request"]["prompt"], "A cute kitten on sunny grass.")
+                    self.assertTrue(any('Ignored aspect="1:1"' in note for note in fallback.get("notes", [])))
+
+                    # Explicit user-requested aspect missing from prompt is rejected.
+                    self.call(config, "generate_image", {
+                        "prompt": "A cute kitten on sunny grass.",
+                        "aspect": "1:1",
+                        "aspect_user_requested": True,
+                        "dry_run": True,
+                    }, expect_error=True)
+
+                    # Unambiguous square wording satisfies explicit 1:1 without rewriting prompt.
+                    square = self.call(config, "generate_image", {
+                        "prompt": "一只可爱的小猫，正方形构图",
+                        "aspect": "1:1",
+                        "aspect_user_requested": True,
+                        "dry_run": True,
+                        "verbose": True,
+                    })
+                    self.assertEqual(square["request"]["size"], "2K")
+                    self.assertEqual(square.get("notes", []), [])
+
+                    # True prompt-vs-aspect conflict is always rejected.
+                    self.call(config, "generate_image", {
+                        "prompt": "A cute kitten, 9:16 portrait.",
+                        "aspect": "16:9",
+                        "dry_run": True,
+                    }, expect_error=True)
+
 
 if __name__ == "__main__":
     unittest.main()

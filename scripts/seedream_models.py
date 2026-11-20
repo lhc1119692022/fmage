@@ -106,16 +106,86 @@ def aspect_ratio(value: str) -> tuple[str, float]:
     return f"{fraction.numerator}:{fraction.denominator}", ratio
 
 
+KNOWN_ASPECT_PAIRS = {
+    (1, 1), (2, 1), (1, 2), (3, 1), (1, 3), (4, 1), (1, 4),
+    (3, 2), (2, 3), (4, 3), (3, 4), (5, 3), (3, 5), (5, 4), (4, 5),
+    (6, 5), (5, 6), (7, 5), (5, 7), (8, 5), (5, 8), (9, 5), (5, 9),
+    (16, 9), (9, 16), (16, 10), (10, 16), (21, 9), (9, 21),
+    (32, 9), (9, 32), (32, 18), (18, 32),
+}
+EXPLICIT_RATIO_CONTEXT = (
+    "ratio", "aspect", "画幅", "比例", "构图", "尺寸", "size",
+    "改成", "改为", "转为", "换成", "变成", "裁成", "裁剪", "裁切", "扩展", "扩图", "crop", "reframe",
+)
+RATIO_NEGATION = ("不要", "不用", "别用", "别要", "避免", "而非", "不是", "not ", "avoid", "instead of", "no ")
+RATIO_CONTRAST = ("but", "而是", "要", "use", "用", "改")
+PROMPT_RATIO_PATTERN = re.compile(r"(?<![0-9])([0-9]+)\s*([:xX\u00d7\uff1a\u6bd4])\s*([0-9]+)(?![0-9])")
+SQUARE_PROMPT_PATTERNS = (
+    re.compile(r"(?:正方形|正方构图|正方画幅|正方比例|方图|方形构图|方形画幅)"),
+    re.compile(
+        r"\bsquare[\s-]+(?:aspect(?:\s+ratio)?|ratio|frame|framing|format|composition|canvas|crop|image|photo|photograph|portrait|shot|layout|thumbnail|avatar|icon)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:^|[,，;；(\uff08])\s*square(?=\s*(?:$|[.,，。;；!！?？)\uff09]))",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _preceding_clause(prompt: str, start: int) -> str:
+    context = prompt[max(0, start - 24):start].lower()
+    return re.split(r"[，。;；、,.!?！？\n]", context)[-1]
+
+
+def _is_negated(prompt: str, start: int) -> bool:
+    clause = _preceding_clause(prompt, start)
+    if not any(word in clause for word in RATIO_NEGATION):
+        return False
+    without_negation = clause
+    for word in RATIO_NEGATION:
+        without_negation = without_negation.replace(word, " ")
+    return not any(word in without_negation for word in RATIO_CONTRAST)
+
+
+def prompt_explicit_aspects(prompt: str) -> list[tuple[str, float]]:
+    found: list[tuple[str, float]] = []
+    for match in PROMPT_RATIO_PATTERN.finditer(prompt):
+        width, sep, height = int(match.group(1)), match.group(2), int(match.group(3))
+        if width <= 0 or height <= 0:
+            continue
+        ratio = width / height
+        if not 1 / 16 <= ratio <= 16:
+            continue
+        if _is_negated(prompt, match.start()):
+            continue
+        clause = _preceding_clause(prompt, match.start())
+        is_ratio_token = (
+            (width, height) in KNOWN_ASPECT_PAIRS
+            or sep == "\u6bd4"
+            or (sep in "xX\u00d7" and min(width, height) >= 100)
+            or any(word in clause for word in EXPLICIT_RATIO_CONTEXT)
+        )
+        if is_ratio_token:
+            found.append(aspect_ratio(f"{width}:{height}"))
+    return found
+
+
 def prompt_has_aspect(prompt: str, aspect: str) -> bool:
-    expected = aspect_ratio(aspect)[1]
-    for match in re.finditer(r"(?<![0-9])([0-9]+)\s*(?::|x|X|\uff1a|\u6bd4)\s*([0-9]+)(?![0-9])", prompt):
-        width, height = map(int, match.groups())
-        if height and abs(width / height - expected) < 1e-9:
+    _, expected = aspect_ratio(aspect)
+    for match in PROMPT_RATIO_PATTERN.finditer(prompt):
+        width, height = int(match.group(1)), int(match.group(3))
+        if height and abs(width / height - expected) < 1e-9 and not _is_negated(prompt, match.start()):
             return True
+    if abs(expected - 1.0) < 1e-9:
+        for pattern in SQUARE_PROMPT_PATTERNS:
+            for match in pattern.finditer(prompt):
+                if not _is_negated(prompt, match.start()):
+                    return True
     return False
 
 
-def resolve_canvas(size=None, aspect=None, resolution=None, decompose=False, prompt="") -> dict:
+def resolve_canvas(size=None, aspect=None, resolution=None, decompose=False, prompt="", aspect_user_requested=False) -> dict:
     size = size.strip() if isinstance(size, str) else size
     exact = re.fullmatch(r"([0-9]+)\s*[xX]\s*([0-9]+)", size or "")
     if exact and (max(map(int, exact.groups())) >= 100 or min(map(int, exact.groups())) == 0):
@@ -136,9 +206,26 @@ def resolve_canvas(size=None, aspect=None, resolution=None, decompose=False, pro
     fields = {"size": tier}
     label, reference = None, None
     if aspect:
-        label, _ = aspect_ratio(aspect)
+        label, expected = aspect_ratio(aspect)
         reference = SPEC["size_table"][tier].get(label)
         if not prompt_has_aspect(prompt, label):
-            raise ValueError(f"Seedream conveys aspect through the prompt: include {label} in the prompt or supply an explicit pixel size. Prompt was not changed.")
+            conflicts = [
+                item_label for item_label, ratio in prompt_explicit_aspects(prompt)
+                if abs(ratio - expected) >= 1e-9
+            ]
+            if conflicts:
+                raise ValueError(
+                    f"Seedream conveys aspect through the prompt, which specifies {conflicts[0]} instead of {label}: "
+                    f"align the prompt ratio with {label} or supply an explicit pixel size. Prompt was not changed."
+                )
+            if aspect_user_requested:
+                raise ValueError(
+                    f"Seedream conveys aspect through the prompt: include {label} in the prompt or supply an explicit pixel size. Prompt was not changed."
+                )
+            warnings.append(
+                f'Ignored aspect="{aspect}" because aspect_user_requested was not true and the prompt does not specify an aspect ratio; '
+                f"Seedream conveys aspect through the prompt and will use the {tier} tier default."
+            )
+            label, reference = None, None
     return {"payload": fields, "requested_size": fields["size"], "requested_resolution": tier, "requested_aspect": label,
             "reference_size": reference, "warnings": warnings}

@@ -570,12 +570,13 @@ class PromptPolicyIsolationTests(unittest.TestCase):
                     {key: value for key, value in properties[field].items() if key != "description"},
                 )
             for field in (
-                "prompt", "thinking_level", "resolution_user_requested", "quality_user_requested",
+                "prompt", "thinking_level", "aspect_user_requested", "resolution_user_requested", "quality_user_requested",
                 "output_format_user_requested", "output_compression_user_requested",
                 "thinking_level_user_requested",
             ):
                 self.assertIn("description", job_fields[field])
             # Every operating host sees the same text, so the rules must still ship with their field.
+            self.assertIn("Seedream", properties["aspect"]["description"])
             self.assertIn("8K超高分辨率", properties["resolution"]["description"])
             self.assertIn("Midjourney", properties["output_format"]["description"])
             self.assertIn("Never infer a format change from generation quality", properties["output_format"]["description"])

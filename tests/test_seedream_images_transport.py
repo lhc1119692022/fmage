@@ -79,6 +79,35 @@ class SeedreamImagesContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Prompt was not changed'):
             sync.run_generate(self.args(sync, '--aspect', '9:16'))
 
+    def test_non_user_requested_aspect_omission_is_ignored_without_rewriting_prompt(self):
+        for module in (sync, asynchronous):
+            with self.subTest(module=module.__name__):
+                plain = module.build_parser().parse_args([
+                    'generate', '--model', 'seedream-5.5', '--base-url', 'https://example.invalid/v1',
+                    '--prompt', 'A cute kitten on sunny grass.', '--aspect', '1:1', '--dry-run',
+                ])
+                result = module.run_generate(plain)
+                self.assertEqual(result['request']['size'], '2K')
+                self.assertEqual(result['request']['prompt'], 'A cute kitten on sunny grass.')
+                self.assertTrue(any('Ignored aspect="1:1"' in note for note in result['notes']))
+
+                explicit = module.build_parser().parse_args([
+                    'generate', '--model', 'seedream-5.5', '--base-url', 'https://example.invalid/v1',
+                    '--prompt', 'A cute kitten on sunny grass.', '--aspect', '1:1',
+                    '--aspect-user-requested', '--dry-run',
+                ])
+                with self.assertRaisesRegex(ValueError, 'Prompt was not changed'):
+                    module.run_generate(explicit)
+
+                square = module.build_parser().parse_args([
+                    'generate', '--model', 'seedream-5.5', '--base-url', 'https://example.invalid/v1',
+                    '--prompt', '一只可爱的小猫，正方形构图', '--aspect', '1:1',
+                    '--aspect-user-requested', '--dry-run',
+                ])
+                square_result = module.run_generate(square)
+                self.assertEqual(square_result['request']['size'], '2K')
+                self.assertEqual(square_result['notes'], [])
+
 
 if __name__ == '__main__':
     unittest.main()

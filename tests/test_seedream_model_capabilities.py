@@ -78,6 +78,48 @@ class SeedreamCanvasTests(unittest.TestCase):
             models.resolve_canvas(decompose=True, size='1024x1024')
         self.assertEqual(models.resolve_canvas(decompose=True, size='auto')['payload'], {'size': 'auto'})
 
+    def test_aspect_user_requested_omission_conflict_and_semantic_square(self):
+        # Model-chosen aspect without a prompt ratio is ignored with a warning and keeps 2K.
+        ignored = models.resolve_canvas(aspect='1:1', prompt='A cute kitten on sunny grass.')
+        self.assertEqual(ignored['payload'], {'size': '2K'})
+        self.assertIsNone(ignored['requested_aspect'])
+        self.assertIsNone(ignored['reference_size'])
+        self.assertTrue(any('Ignored aspect="1:1"' in item for item in ignored['warnings']))
+
+        # Explicit user-requested aspect without prompt wording is still rejected.
+        with self.assertRaisesRegex(ValueError, 'Prompt was not changed'):
+            models.resolve_canvas(aspect='1:1', prompt='A cute kitten on sunny grass.', aspect_user_requested=True)
+
+        # Prompt ratio conflict is always rejected, even when aspect_user_requested is false.
+        with self.assertRaisesRegex(ValueError, '9:16 instead of 16:9.*Prompt was not changed'):
+            models.resolve_canvas(aspect='16:9', prompt='Original portrait 9:16.', aspect_user_requested=False)
+
+        # Unambiguous square wording satisfies 1:1 even when explicitly requested.
+        for square_prompt in ('一只可爱的小猫，正方形构图', '方图小猫照片', 'Square composition of a kitten', 'A cute kitten, square.'):
+            with self.subTest(prompt=square_prompt):
+                canvas = models.resolve_canvas(aspect='1:1', prompt=square_prompt, aspect_user_requested=True)
+                self.assertEqual(canvas['payload'], {'size': '2K'})
+                self.assertEqual(canvas['requested_aspect'], '1:1')
+                self.assertEqual(canvas['reference_size'], '2048x2048')
+                self.assertEqual(canvas['warnings'], [])
+
+        # Place names, negated square, and ambiguous orientation words do not satisfy an explicit aspect.
+        for non_matching in (
+            ('1:1', 'A cat in Times Square.'),
+            ('1:1', 'A cat in the town square.'),
+            ('1:1', '不要正方形，一只可爱的小猫'),
+            ('16:9', '一只可爱的小猫，横屏构图'),
+        ):
+            with self.subTest(case=non_matching), self.assertRaises(ValueError):
+                models.resolve_canvas(aspect=non_matching[0], prompt=non_matching[1], aspect_user_requested=True)
+
+        # Timestamps and negated ratios are not mistaken for conflicting prompt ratios.
+        for safe_prompt in ('A clock showing 3:30 on a wall.', '不要9:16，一只可爱的小猫'):
+            with self.subTest(safe_prompt=safe_prompt):
+                canvas = models.resolve_canvas(aspect='1:1', prompt=safe_prompt, aspect_user_requested=False)
+                self.assertEqual(canvas['payload'], {'size': '2K'})
+                self.assertTrue(any('Ignored aspect="1:1"' in item for item in canvas['warnings']))
+
 
 class SeedreamPayloadPreservationTests(unittest.TestCase):
     def test_wire_model_and_prompt_preserved_on_both_roots(self):

@@ -175,7 +175,14 @@ def build_payload(args):
         raise ValueError("Layer controls require decomposition.")
     if layer_options and capability["text_recognition"] is False:
         raise ValueError(f"max_images and text_recognition are Seedream 5.5 controls; {capability['display_name']} does not accept them.")
-    canvas = resolve_canvas(args.size, args.aspect, args.resolution, decompose, prompt or "")
+    canvas = resolve_canvas(
+        args.size,
+        args.aspect,
+        args.resolution,
+        decompose,
+        prompt or "",
+        aspect_user_requested=bool(getattr(args, "aspect_user_requested", False)),
+    )
     payload = {"model": args.model, **canvas["payload"], "output_format": args.output_format,
                "response_format": args.response_format, "watermark": False,
                "optimize_prompt_options": {"mode": "standard"}}
@@ -471,6 +478,7 @@ def build_parser():
     parser.add_argument("--primary-image-index", type=int, default=0)
     parser.add_argument("--size")
     parser.add_argument("--aspect")
+    parser.add_argument("--aspect-user-requested", action="store_true")
     parser.add_argument("--resolution")
     parser.add_argument("--output-format", default="png")
     parser.add_argument("--background", choices=["opaque", "transparent", "auto"], default="opaque")
