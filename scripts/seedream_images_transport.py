@@ -27,6 +27,8 @@ from transport_common import (
     request_timeout,
     bounded_deadline,
     read_response_bytes,
+    read_openai_image_response,
+    SSE_ACCEPT_HEADER,
     with_request_budget,
     build_prompt_provenance,
     collect_image_metadata,
@@ -812,7 +814,7 @@ def json_request(
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
-        "Accept": "application/json",
+        "Accept": SSE_ACCEPT_HEADER if body.get("stream") is True else "application/json",
         "User-Agent": CLIENT_USER_AGENT,
     }
     if extra_headers:
@@ -855,7 +857,8 @@ def multipart_request(
             continue
         chunks.append(f"--{boundary}\r\n".encode("utf-8"))
         chunks.append(f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"))
-        chunks.append(str(value).encode("utf-8"))
+        encoded_value = ("true" if value else "false") if isinstance(value, bool) else str(value)
+        chunks.append(encoded_value.encode("utf-8"))
         chunks.append(b"\r\n")
 
     for field_name, path in files:
@@ -875,10 +878,11 @@ def multipart_request(
     chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
     data = b"".join(chunks)
 
+    stream_requested = fields.get("stream") is True or str(fields.get("stream", "")).lower() == "true"
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": f"multipart/form-data; boundary={boundary}",
-        "Accept": "application/json",
+        "Accept": SSE_ACCEPT_HEADER if stream_requested else "application/json",
         "User-Agent": CLIENT_USER_AGENT,
     }
     if extra_headers:
@@ -895,18 +899,13 @@ def multipart_request(
 def perform_request(request: urllib.request.Request, timeout: int) -> dict[str, Any]:
     try:
         with urllib.request.urlopen(request, timeout=request_timeout(timeout)) as response:
-            payload = read_response_bytes(response)
+            return read_openai_image_response(response)
     except urllib.error.HTTPError as error:
         with error:
             body = read_response_bytes(error).decode("utf-8", errors="replace")
         raise ApiError(error.code, body) from error
     except urllib.error.URLError as error:
         raise RuntimeError(f"Network error: {error}") from error
-
-    try:
-        return json.loads(payload.decode("utf-8"))
-    except json.JSONDecodeError as error:
-        raise RuntimeError(f"API did not return JSON. First bytes: {payload[:200]!r}") from error
 
 
 def submit_once(call, payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
@@ -1112,13 +1111,16 @@ def writes_latest_state(request_payload: dict[str, Any], images: list[Path]) -> 
 def common_payload(args: argparse.Namespace, prompt: str, size: str) -> dict[str, Any]:
     # Shared OpenAI endpoints do not imply shared GPT model controls. Seedream
     # has no quality/moderation/complexity/compression fields in its contract.
-    return {
+    payload: dict[str, Any] = {
         "model": args.model,
         "prompt": prompt,
         "size": size,
         "background": args.background,
         "output_format": args.output_format,
     }
+    if getattr(args, "stream", False):
+        payload["stream"] = True
+    return payload
 
 
 def protected_output_fields(args: argparse.Namespace) -> set[str]:
@@ -1560,6 +1562,7 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--pending-fast-window", type=int, default=120, help=argparse.SUPPRESS)
     parser.add_argument("--pending-fast-interval", type=int, default=5, help=argparse.SUPPRESS)
     parser.add_argument("--pending-slow-interval", type=int, default=10, help=argparse.SUPPRESS)
+    parser.add_argument("--stream", action="store_true", help="Request SSE streaming response.")
     parser.add_argument("--dry-run", action="store_true")
 
 

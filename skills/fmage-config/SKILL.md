@@ -41,7 +41,7 @@ If `FMAGE_CONFIG` was used, add one short note that it overrides the default.
 - Before editing, inspect the file and preserve existing providers.
 - If missing and creation is requested, copy from plugin `config/providers.example.json`.
 - Edit non-secret fields normally: active providers, transport, base_url, model, response_format
-  (legacy DALL-E only), async_mode, auth_scheme, generation_config_format, image_field, timeout, and provider names.
+  (legacy DALL-E only), async_mode, stream, auth_scheme, generation_config_format, image_field, timeout, and provider names.
 - Supported protocols for new providers are `openai-images`, `seedream`,
   `gemini-generate-content`, and `midjourney`. The canonical `seedream` transport
   requires a verified OpenAI-compatible `/v1` relay: JSON `/v1/images/generations`,
@@ -78,6 +78,13 @@ If `FMAGE_CONFIG` was used, add one short note that it overrides the default.
   never submit image or decomposition requests from this configuration skill.
 - For OpenAI Images async submission and /images/tasks/{task_id} polling, set async_mode=true.
   Any provider/model may use this protocol. image_field accepts auto, image, or image[].
+- Optional provider-level `stream` (boolean, default false) enables synchronous SSE streaming
+  for providers/relays that emit SSE heartbeats to prevent idle gateway disconnects:
+  `openai-images` and `seedream` send `stream=true` (JSON body or multipart field `true`) with
+  `Accept: text/event-stream, application/json`; `gemini-generate-content` uses
+  `:streamGenerateContent?alt=sse`. `stream=true` is mutually exclusive with `async_mode=true`
+  and unsupported on `midjourney`. Regardless of `stream`, synchronous transports always accept
+  SSE responses (ignoring comment/ping heartbeats and partial previews) as well as standard JSON.
 - `response_format` is a legacy DALL-E response control (`url` or `b64_json`). GPT Image models
   always return `b64_json` and reject this field on generation and edits; never send it for
   `gpt-image-*` models. Async task-status reads use `response_format=b64_json` independently.

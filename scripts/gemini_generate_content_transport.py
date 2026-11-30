@@ -22,6 +22,8 @@ from transport_common import (
     timeout_seconds,
     request_timeout,
     read_response_bytes,
+    read_gemini_response,
+    SSE_ACCEPT_HEADER,
     with_request_budget,
     primary_reference,
     build_prompt_provenance,
@@ -97,14 +99,24 @@ def normalized_model(model: str) -> str:
     return value
 
 
-def generate_content_endpoint(base_url: str, model: str) -> str:
+def generate_content_endpoint(base_url: str, model: str, *, stream: bool = False) -> str:
     parsed = urllib.parse.urlsplit(base_url.strip())
     base_path = parsed.path.rstrip("/")
     if not base_path.endswith(("/v1", "/v1beta")):
         base_path += "/v1beta"
     model_id = urllib.parse.quote(normalized_model(model), safe="")
-    path = f"{base_path}/models/{model_id}:generateContent"
-    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, parsed.fragment))
+    method = "streamGenerateContent" if stream else "generateContent"
+    path = f"{base_path}/models/{model_id}:{method}"
+    query = parsed.query
+    if stream:
+        pairs = [
+            (key, value)
+            for key, value in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+            if key != "alt"
+        ]
+        pairs.append(("alt", "sse"))
+        query = urllib.parse.urlencode(pairs)
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, path, query, parsed.fragment))
 
 
 def is_url(value: str) -> bool:
@@ -308,10 +320,12 @@ def json_request(
     api_key_value: str,
     timeout: int,
     auth_scheme: str = "x-goog-api-key",
+    *,
+    stream: bool = False,
 ) -> dict[str, Any]:
     headers = {
         "Content-Type": "application/json",
-        "Accept": "application/json",
+        "Accept": SSE_ACCEPT_HEADER if stream else "application/json",
     }
     if auth_scheme == "bearer":
         headers["Authorization"] = f"Bearer {api_key_value}"
@@ -327,17 +341,13 @@ def json_request(
     )
     try:
         with urllib.request.urlopen(request, timeout=request_timeout(timeout)) as response:
-            payload = read_response_bytes(response)
+            return read_gemini_response(response)
     except urllib.error.HTTPError as error:
         with error:
             body_text = read_response_bytes(error).decode("utf-8", errors="replace")
         raise ApiError(error.code, body_text) from error
     except urllib.error.URLError as error:
         raise RuntimeError(f"Network error: {error}") from error
-    try:
-        return json.loads(payload.decode("utf-8"))
-    except json.JSONDecodeError as error:
-        raise RuntimeError(f"API did not return JSON. First bytes: {payload[:200]!r}") from error
 
 
 def data_response_from_candidates(response: dict[str, Any]) -> dict[str, Any]:
@@ -409,7 +419,8 @@ def run_request(args: argparse.Namespace, references: list[str]) -> dict[str, An
     aspect, resolution, requested_size, notes = resolve_shape(args, references)
     prompt = banana_models.apply_canvas_fit(prompt, aspect, notes)
     payload = build_payload(args, prompt, references, aspect, resolution)
-    url = generate_content_endpoint(args.base_url, args.model)
+    stream_enabled = bool(getattr(args, "stream", False))
+    url = generate_content_endpoint(args.base_url, args.model, stream=stream_enabled)
     if args.dry_run:
         return {
             "dry_run": True,
@@ -427,7 +438,14 @@ def run_request(args: argparse.Namespace, references: list[str]) -> dict[str, An
     run_dir.mkdir(parents=True, exist_ok=True)
     timing["output_dir_created_at"] = iso_now()
     timing["provider_request_started_at"] = iso_now()
-    response = json_request(url, payload, api_key(args), args.timeout, args.auth_scheme)
+    response = json_request(
+        url,
+        payload,
+        api_key(args),
+        args.timeout,
+        args.auth_scheme,
+        stream=stream_enabled,
+    )
     timing["provider_response_completed_at"] = iso_now()
     timing["download_started_at"] = iso_now()
     images = save_response_images_from_data(
@@ -487,6 +505,7 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--pending-fast-window", type=int, default=120, help=argparse.SUPPRESS)
     parser.add_argument("--pending-fast-interval", type=int, default=20, help=argparse.SUPPRESS)
     parser.add_argument("--pending-slow-interval", type=int, default=45, help=argparse.SUPPRESS)
+    parser.add_argument("--stream", action="store_true", help="Use streamGenerateContent?alt=sse.")
     parser.add_argument("--dry-run", action="store_true")
 
 

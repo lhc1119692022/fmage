@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import codecs
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -93,6 +94,381 @@ def response_chunks(response):
 
 def read_response_bytes(response) -> bytes:
     return b"".join(response_chunks(response))
+
+
+SSE_ACCEPT_HEADER = "text/event-stream, application/json"
+_SSE_HEARTBEAT_NAMES = {"ping", "heartbeat", "keepalive", "keep-alive"}
+_SSE_PLAIN_HEARTBEAT_VALUES = {"ping", "pong", "heartbeat", "keepalive", "keep-alive", "ok"}
+_SSE_PENDING_STATUSES = {"processing", "pending", "queued", "running"}
+_SSE_IMAGE_ITEM_KEYS = ("b64_json", "url", "revised_prompt", "output_format", "mimeType", "mime_type")
+_SSE_META_KEYS = ("created", "size", "quality", "background", "output_format", "usage", "id", "model")
+
+
+def response_content_type(response) -> str:
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return ""
+    if isinstance(headers, dict):
+        for key, value in headers.items():
+            if str(key).lower() == "content-type":
+                return str(value or "").split(";", 1)[0].strip().lower()
+        return ""
+    getter = getattr(headers, "get", None)
+    raw = getter("Content-Type") if callable(getter) else None
+    return str(raw or "").split(";", 1)[0].strip().lower()
+
+
+def _extract_sse_lines(text: str, final: bool) -> tuple[list[str], str]:
+    lines: list[str] = []
+    start = 0
+    length = len(text)
+    index = 0
+    while index < length:
+        ch = text[index]
+        if ch == "\n":
+            lines.append(text[start:index])
+            index += 1
+            start = index
+        elif ch == "\r":
+            if index + 1 < length:
+                lines.append(text[start:index])
+                index += 2 if text[index + 1] == "\n" else 1
+                start = index
+            elif final:
+                lines.append(text[start:index])
+                index += 1
+                start = index
+            else:
+                break
+        else:
+            index += 1
+    remainder = text[start:]
+    if final and remainder:
+        lines.append(remainder)
+        remainder = ""
+    return lines, remainder
+
+
+def iter_sse_events(chunks):
+    """Parse standard SSE frames incrementally from a stream of byte chunks."""
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    buffer = ""
+    stripped_bom = False
+    event_name: str | None = None
+    data_lines: list[str] = []
+
+    def process_line(line: str):
+        nonlocal event_name, data_lines
+        if line == "":
+            if data_lines:
+                event = (event_name, "\n".join(data_lines))
+                event_name = None
+                data_lines = []
+                return event
+            event_name = None
+            return None
+        if line.startswith(":"):
+            return None
+        if ":" in line:
+            field, value = line.split(":", 1)
+            if value.startswith(" "):
+                value = value[1:]
+        else:
+            field, value = line, ""
+        if field == "event":
+            event_name = value
+        elif field == "data":
+            data_lines.append(value)
+        return None
+
+    for chunk in chunks:
+        if not chunk:
+            continue
+        decoded = decoder.decode(chunk, final=False)
+        if not stripped_bom and decoded:
+            if decoded.startswith("\ufeff"):
+                decoded = decoded[1:]
+            stripped_bom = True
+        buffer += decoded
+        lines, buffer = _extract_sse_lines(buffer, final=False)
+        for line in lines:
+            event = process_line(line)
+            if event is not None:
+                yield event
+
+    tail = decoder.decode(b"", final=True)
+    if not stripped_bom and tail.startswith("\ufeff"):
+        tail = tail[1:]
+    buffer += tail
+    lines, _ = _extract_sse_lines(buffer, final=True)
+    for line in lines:
+        event = process_line(line)
+        if event is not None:
+            yield event
+    if data_lines:
+        yield (event_name, "\n".join(data_lines))
+
+
+def _looks_like_sse(text: str) -> bool:
+    cleaned = text.lstrip("\ufeff \t\r\n")
+    if not cleaned:
+        return False
+    first_line = cleaned.splitlines()[0]
+    return first_line.startswith((":", "data:", "event:", "id:", "retry:"))
+
+
+def _format_stream_error(payload: Any, fallback: str = "") -> str:
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            code = error.get("code")
+            if code is None:
+                code = error.get("status")
+            message = str(error.get("message") or "").strip()
+            error_type = str(error.get("type") or "").strip()
+            detail = message or error_type or json.dumps(error, ensure_ascii=False)[:500]
+            if isinstance(code, int) and 400 <= code <= 599:
+                return f"HTTP {code}: {detail}"
+            if code is not None and str(code).strip() and str(code).strip() not in detail:
+                return f"{code}: {detail}"
+            return detail
+        if isinstance(error, str) and error.strip():
+            return error.strip()
+        message = payload.get("message")
+        if isinstance(message, str) and message.strip():
+            return message.strip()
+    cleaned = fallback.strip()
+    return cleaned[:500] if cleaned else "stream reported an error"
+
+
+def _peek_response_format(response) -> tuple[bool, Any]:
+    """Peek leading chunks of a text/event-stream response to detect mislabeled raw JSON."""
+    iterator = iter(response_chunks(response))
+    buffered: list[bytes] = []
+    for chunk in iterator:
+        buffered.append(chunk)
+        stripped = b"".join(buffered).lstrip(b"\xef\xbb\xbf \t\r\n")
+        if stripped:
+            if stripped[:1] in {b"{", b"["}:
+                return True, b"".join(buffered) + b"".join(iterator)
+            def chain():
+                yield from buffered
+                yield from iterator
+            return False, chain()
+    return False, iter(buffered)
+
+
+def _merge_openai_meta(target: dict[str, Any], payload: dict[str, Any]) -> None:
+    if "created" not in target and payload.get("created_at") is not None:
+        target["created"] = payload["created_at"]
+    for key in _SSE_META_KEYS:
+        if payload.get(key) is not None:
+            target[key] = payload[key]
+
+
+def parse_openai_sse_events(events) -> dict[str, Any]:
+    """Assemble OpenAI-compatible image SSE events into a standard response dict."""
+    completed_items: list[dict[str, Any]] = []
+    merged_meta: dict[str, Any] = {}
+    last_pending: dict[str, Any] | None = None
+
+    for event_name, raw_data in events:
+        data_text = raw_data.strip()
+        if not data_text or data_text == "[DONE]":
+            continue
+        event_key = (event_name or "").strip().lower()
+        if event_key in _SSE_HEARTBEAT_NAMES:
+            continue
+        try:
+            payload = json.loads(data_text)
+        except json.JSONDecodeError as error:
+            if event_key == "error":
+                raise RuntimeError(f"API stream error: {data_text[:500]}") from error
+            if data_text.lower() in _SSE_PLAIN_HEARTBEAT_VALUES:
+                continue
+            raise RuntimeError(
+                f"API stream contained invalid JSON. First bytes: {data_text[:200]!r}"
+            ) from error
+
+        if not isinstance(payload, dict):
+            continue
+
+        payload_type = str(payload.get("type") or "").strip().lower()
+        if (
+            event_key == "error"
+            or payload_type == "error"
+            or payload_type.endswith(".failed")
+            or payload.get("error")
+        ):
+            raise RuntimeError(f"API stream error: {_format_stream_error(payload, data_text)}")
+
+        if payload_type in _SSE_HEARTBEAT_NAMES:
+            continue
+        if "partial_image" in event_key or "partial_image" in payload_type:
+            continue
+
+        data_list = payload.get("data")
+        if isinstance(data_list, list):
+            image_rows = [
+                row
+                for row in data_list
+                if isinstance(row, dict) and (row.get("b64_json") or row.get("url"))
+            ]
+            if image_rows:
+                completed_items.extend(image_rows)
+                for key, value in payload.items():
+                    if key != "data" and value is not None:
+                        merged_meta[key] = value
+                continue
+
+        if payload.get("b64_json") or payload.get("url"):
+            item = {key: payload[key] for key in _SSE_IMAGE_ITEM_KEYS if payload.get(key) is not None}
+            completed_items.append(item)
+            _merge_openai_meta(merged_meta, payload)
+            continue
+
+        _merge_openai_meta(merged_meta, payload)
+        status = str(payload.get("status") or "").strip().lower()
+        if status in _SSE_PENDING_STATUSES and (payload.get("task_id") or payload.get("id")):
+            last_pending = payload
+
+    if completed_items:
+        return {**merged_meta, "data": completed_items}
+    if last_pending is not None:
+        return last_pending
+    raise RuntimeError("API stream ended without a completed image response.")
+
+
+def read_openai_image_response(response) -> dict[str, Any]:
+    """Read an OpenAI-compatible image HTTP response, supporting both JSON and SSE."""
+    if response_content_type(response) == "text/event-stream":
+        is_json, stream_or_bytes = _peek_response_format(response)
+        if not is_json:
+            return parse_openai_sse_events(iter_sse_events(stream_or_bytes))
+        payload = stream_or_bytes
+    else:
+        payload = read_response_bytes(response)
+
+    text = payload.decode("utf-8", errors="replace")
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as error:
+        if _looks_like_sse(text):
+            return parse_openai_sse_events(iter_sse_events([payload]))
+        raise RuntimeError(f"API did not return JSON. First bytes: {payload[:200]!r}") from error
+
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"API did not return a JSON object. First bytes: {payload[:200]!r}")
+    return parsed
+
+
+def merge_gemini_response_chunks(chunks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Merge streamed Gemini GenerateContentResponse chunks into one standard dict."""
+    candidates_by_key: dict[int, dict[str, Any]] = {}
+    candidate_order: list[int] = []
+    merged: dict[str, Any] = {}
+    saw_candidates = False
+
+    for chunk in chunks:
+        if not isinstance(chunk, dict):
+            continue
+        if chunk.get("error"):
+            raise RuntimeError(f"API stream error: {_format_stream_error(chunk)}")
+        for key, value in chunk.items():
+            if key != "candidates" and value is not None:
+                merged[key] = value
+        candidates = chunk.get("candidates")
+        if not isinstance(candidates, list):
+            continue
+        saw_candidates = True
+        for position, candidate in enumerate(candidates):
+            if not isinstance(candidate, dict):
+                continue
+            raw_index = candidate.get("index")
+            key = raw_index if isinstance(raw_index, int) else position
+            target = candidates_by_key.get(key)
+            if target is None:
+                target = {"index": key}
+                candidates_by_key[key] = target
+                candidate_order.append(key)
+            for field, value in candidate.items():
+                if field == "content" or value is None:
+                    continue
+                target[field] = value
+            content = candidate.get("content")
+            if isinstance(content, dict):
+                target_content = target.setdefault("content", {"parts": []})
+                if content.get("role") and not target_content.get("role"):
+                    target_content["role"] = content["role"]
+                parts = content.get("parts")
+                if isinstance(parts, list):
+                    target_content.setdefault("parts", []).extend(parts)
+
+    if not saw_candidates:
+        raise RuntimeError("API stream ended without a completed Gemini response.")
+    merged["candidates"] = [candidates_by_key[key] for key in candidate_order]
+    return merged
+
+
+def parse_gemini_sse_events(events) -> dict[str, Any]:
+    """Assemble Gemini streamGenerateContent SSE events into one GenerateContentResponse."""
+    chunks: list[dict[str, Any]] = []
+    for event_name, raw_data in events:
+        data_text = raw_data.strip()
+        if not data_text or data_text == "[DONE]":
+            continue
+        event_key = (event_name or "").strip().lower()
+        if event_key in _SSE_HEARTBEAT_NAMES:
+            continue
+        try:
+            payload = json.loads(data_text)
+        except json.JSONDecodeError as error:
+            if event_key == "error":
+                raise RuntimeError(f"API stream error: {data_text[:500]}") from error
+            if data_text.lower() in _SSE_PLAIN_HEARTBEAT_VALUES:
+                continue
+            raise RuntimeError(
+                f"API stream contained invalid JSON. First bytes: {data_text[:200]!r}"
+            ) from error
+
+        if isinstance(payload, list):
+            chunks.extend(item for item in payload if isinstance(item, dict))
+            continue
+        if not isinstance(payload, dict):
+            continue
+        payload_type = str(payload.get("type") or "").strip().lower()
+        if event_key == "error" or payload_type == "error" or payload.get("error"):
+            raise RuntimeError(f"API stream error: {_format_stream_error(payload, data_text)}")
+        if payload_type in _SSE_HEARTBEAT_NAMES:
+            continue
+        chunks.append(payload)
+
+    return merge_gemini_response_chunks(chunks)
+
+
+def read_gemini_response(response) -> dict[str, Any]:
+    """Read a Gemini generateContent / streamGenerateContent HTTP response (JSON or SSE)."""
+    if response_content_type(response) == "text/event-stream":
+        is_json, stream_or_bytes = _peek_response_format(response)
+        if not is_json:
+            return parse_gemini_sse_events(iter_sse_events(stream_or_bytes))
+        payload = stream_or_bytes
+    else:
+        payload = read_response_bytes(response)
+
+    text = payload.decode("utf-8", errors="replace")
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as error:
+        if _looks_like_sse(text):
+            return parse_gemini_sse_events(iter_sse_events([payload]))
+        raise RuntimeError(f"API did not return JSON. First bytes: {payload[:200]!r}") from error
+
+    if isinstance(parsed, dict):
+        return parsed
+    if isinstance(parsed, list):
+        return merge_gemini_response_chunks([item for item in parsed if isinstance(item, dict)])
+    raise RuntimeError(f"API did not return a JSON object. First bytes: {payload[:200]!r}")
 
 
 def primary_reference(references: list[str], index: int = 0) -> str:

@@ -875,6 +875,8 @@ async function resolveProvider(requestedProvider, requireKey = true) {
   if (raw.transport_profile !== undefined) throw new Error("Legacy transport_profile must be migrated before use.");
   let asyncMode = raw.async_mode === true;
   if (raw.async_mode !== undefined && typeof raw.async_mode !== "boolean") throw new Error("async_mode must be a boolean.");
+  const streamMode = raw.stream === true;
+  if (raw.stream !== undefined && typeof raw.stream !== "boolean") throw new Error("stream must be a boolean.");
   const authScheme = nonEmptyString(raw.auth_scheme) || "x-goog-api-key";
   if (!["bearer", "x-goog-api-key"].includes(authScheme)) throw new Error("Unsupported auth_scheme.");
   timeoutSeconds(raw.timeout);
@@ -899,6 +901,12 @@ async function resolveProvider(requestedProvider, requireKey = true) {
   if (transport === TRANSPORT_MIDJOURNEY) {
     midjourney = MIDJOURNEY_CONTRACT;
     asyncMode = true;
+    if (streamMode) {
+      throw new Error(`Provider "${providerName}" uses midjourney, which is asynchronous and does not support stream.`);
+    }
+  }
+  if (asyncMode && streamMode) {
+    throw new Error(`Provider "${providerName}" cannot enable both async_mode and stream.`);
   }
   const responseFormat = nonEmptyString(raw.response_format);
   if (responseFormat && !["url", "b64_json"].includes(responseFormat)) throw new Error("Unsupported response_format.");
@@ -915,6 +923,7 @@ async function resolveProvider(requestedProvider, requireKey = true) {
     name: providerName,
     transport,
     asyncMode,
+    stream: streamMode,
     authScheme,
     baseUrl,
     model,
@@ -1201,6 +1210,7 @@ function commonArguments(args, promptFile, provider) {
   appendOption(argv, "--pending-fast-interval", args._pending_fast_interval);
   appendOption(argv, "--pending-slow-interval", args._pending_slow_interval);
 
+  appendFlag(argv, "--stream", provider.stream);
   appendFlag(argv, "--dry-run", args.dry_run);
   return argv;
 }
@@ -2142,6 +2152,7 @@ function sanitizeRequest(request) {
     frame_duration_ms: request.frame_duration_ms,
     output_mime_type: request.output_mime_type,
     response_format: request.response_format,
+    stream: request.stream,
     parameters: request.parameters,
     image_config: request.image_config,
     generation_config: request.generationConfig,
@@ -2287,6 +2298,7 @@ async function enrichResult(result, revisedPrompt, provider) {
     provider: provider.name,
     provider_transport: provider.transport,
     ...(provider.asyncMode ? { async_mode: true } : {}),
+    ...(provider.stream ? { stream: true } : {}),
     provider_base_url: provider.baseUrl,
     provider_model: provider.model,
     prompt_submitted: revisedPrompt,
@@ -3011,6 +3023,7 @@ async function combineBatchResults({
     provider: provider.name,
     provider_transport: provider.transport,
     ...(provider.asyncMode ? { async_mode: true } : {}),
+    ...(provider.stream ? { stream: true } : {}),
     provider_base_url: provider.baseUrl,
     provider_model: provider.model,
     prompt_submitted: prompt,
@@ -3227,6 +3240,7 @@ async function submitBatchJobs(command, args, jobs, legacyPrompt = null) {
     provider: provider.name,
     provider_transport: provider.transport,
     ...(provider.asyncMode ? { async_mode: true } : {}),
+    ...(provider.stream ? { stream: true } : {}),
     provider_base_url: provider.baseUrl,
     provider_model: provider.model,
     requested_count: normalizedJobs.length,
@@ -4510,6 +4524,7 @@ async function providerStatus(requestedProvider) {
     selected_provider: provider.name,
     transport: provider.transport,
     ...(provider.asyncMode ? { async_mode: true } : {}),
+    ...(provider.stream ? { stream: true } : {}),
     base_url: provider.baseUrl,
     model: provider.model,
     api_key_configured: provider.apiKeyConfigured,
