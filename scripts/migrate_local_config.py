@@ -158,6 +158,12 @@ def migrate_payload(payload: dict[str, Any]) -> list[str]:
             if _migrate_seedream_transport(provider, name, changes):
                 disabled_seedream_names.add(name)
             _normalize_legacy_fields(provider, name, changes)
+            if isinstance(provider.get("models"), list):
+                for idx, item in enumerate(provider["models"]):
+                    if _is_mapping(item):
+                        model_label = f"{name}.models[{idx}]"
+                        _migrate_seedream_transport(item, model_label, changes)
+                        _normalize_legacy_fields(item, model_label, changes)
 
     if providers.pop("808-MJ", None) is not None:
         changes.append('removed provider "808-MJ"')

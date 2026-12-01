@@ -35,11 +35,24 @@ class SeedreamImagesContractTests(unittest.TestCase):
         self.assertTrue(any('Mapped' in n for n in result['notes']))
 
     def test_exact_pixels_are_preserved_without_gpt_rounding(self):
-        for size in ['2880x1440', '1280x720', '2150x2150', '1025x1025', '4000x250']:
-            self.assertEqual(sync.run_generate(self.args(sync, '--size', size))['request']['size'], size)
-        for size in ['512x512', '2880x2880', '2151x2151', '4096x250']:
-            with self.subTest(size=size), self.assertRaises(ValueError):
-                sync.run_generate(self.args(sync, '--size', size))
+        # seedream-5.5 accepts 921600..8294400 total pixels per the official size rules.
+        for size in ['2880x1440', '1280x720', '2150x2150', '1025x1025', '4000x250', '2880x2880', '2151x2151']:
+            result = sync.run_generate(self.args(sync, '--size', size))
+            self.assertEqual(result['request']['size'], size)
+            self.assertFalse(any('reverse-mapped' in n for n in result['notes']))
+
+    def test_invalid_exact_pixels_are_reverse_mapped_before_submission(self):
+        for size, expected in [('512x512', '1024x1024'), ('2881x2881', '2880x2880'), ('4096x250', None)]:
+            with self.subTest(size=size):
+                result = sync.run_generate(self.args(sync, '--size', size))
+                mapped = result['request']['size']
+                if expected:
+                    self.assertEqual(mapped, expected)
+                width, height = map(int, mapped.split('x'))
+                self.assertTrue(921600 <= width * height <= 8294400 and 1 / 16 <= width / height <= 16)
+                self.assertTrue(any('reverse-mapped' in n for n in result['notes']), result['notes'])
+        with self.assertRaises(ValueError):
+            sync.run_generate(self.args(sync, '--size', '0x1920'))
 
     def test_reference_table_values_all_satisfy_official_bounds(self):
         for rows in SPEC['size_table'].values():

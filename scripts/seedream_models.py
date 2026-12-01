@@ -4,6 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 from fractions import Fraction
 import json
+import math
 from pathlib import Path
 import re
 
@@ -73,21 +74,104 @@ def resolution_tier(value: str | None) -> tuple[str, list[str]]:
         raise ValueError("Seedream resolution must be a K tier (1K, 1.5K, 2K) or pixels with px suffix.")
     number = Decimal(match.group(1)) / (1024 if match.group(2).lower() == "px" else 1)
     legal = [(Decimal("1"), "1K"), (Decimal("1.5"), "1.5K"), (Decimal("2"), "2K")]
+    if number <= 0:
+        raise ValueError("Seedream resolution must be a positive K tier (1K, 1.5K, 2K) or pixels with px suffix.")
     candidates = [label for numeric, label in legal if numeric <= number]
     if not candidates:
-        raise ValueError("Seedream resolution is below 1K; refusing to increase the requested tier.")
+        # Below the smallest official tier: reverse-map up to 1K instead of failing.
+        return "1K", [f"Mapped unsupported Seedream resolution {text} up to 1K, the smallest official tier."]
     tier = candidates[-1]
     warning = [] if number == next(n for n, label in legal if label == tier) else [f"Mapped unsupported Seedream resolution {text} down to {tier}."]
     return tier, warning
 
 
-def validate_pixels(width: int, height: int) -> str:
-    limits = SPEC["pixel_constraints"]
+def pixel_limits(model: str | None = None) -> dict:
+    """Exact-size limits for one wire model; unrecognized IDs keep the conservative 5.0 Pro range."""
+    limits = dict(SPEC["pixel_constraints"])
+    family = recognized_family(model) if isinstance(model, str) and model.strip() else None
+    override = SPEC["models"].get(family, {}).get("max_pixels") if family else None
+    if override:
+        limits["max_pixels"] = override
+    return limits
+
+
+def validate_pixels(width: int, height: int, model: str | None = None) -> str:
+    limits = pixel_limits(model)
     if width <= 0 or height <= 0 or not limits["min_pixels"] <= width * height <= limits["max_pixels"]:
-        raise ValueError("Seedream exact size must have 921600..4624220 total pixels.")
+        raise ValueError(f"Seedream exact size must have {limits['min_pixels']}..{limits['max_pixels']} total pixels.")
     if not limits["min_aspect"] <= width / height <= limits["max_aspect"]:
         raise ValueError("Seedream exact size aspect ratio must be within 1:16..16:1.")
     return f"{width}x{height}"
+
+
+TABLE_RATIO_TOLERANCE = 0.005
+
+
+def _table_label(ratio: float) -> str | None:
+    """Official size-table aspect label matching a ratio within a small tolerance."""
+    best = None
+    for tier_sizes in SPEC["size_table"].values():
+        for label in tier_sizes:
+            cw, ch = map(int, label.split(":"))
+            error = abs(ratio / (cw / ch) - 1)
+            if error <= TABLE_RATIO_TOLERANCE and (best is None or error < best[0]):
+                best = (error, label)
+    return best[1] if best else None
+
+
+def _scaled_pixels(ratio: float, area: int, model: str | None) -> str | None:
+    """Closest legal WxH (multiples of 8 first) for a ratio and a target area inside the limits."""
+    width, height = math.sqrt(area * ratio), math.sqrt(area / ratio)
+    for step in (8, 1):
+        candidates = []
+        for w in {math.floor(width / step) * step, math.ceil(width / step) * step}:
+            for h in {math.floor(height / step) * step, math.ceil(height / step) * step}:
+                if w <= 0 or h <= 0:
+                    continue
+                try:
+                    validate_pixels(w, h, model)
+                except ValueError:
+                    continue
+                candidates.append((abs(w / h / ratio - 1), abs(w * h - area), w, h))
+        if candidates:
+            _, _, w, h = min(candidates)
+            return f"{w}x{h}"
+    return None
+
+
+def reverse_map_pixels(width: int, height: int, model: str | None = None) -> tuple[str, list[str]]:
+    """Validate an exact size; an out-of-range value is mapped back to a legal one with a note.
+
+    Legal values pass unchanged. Otherwise the ratio is clamped to 1:16..16:1 and the area
+    to the model's pixel range. A ratio from the official size table maps to that table's
+    nearest entry while the area stays within the table's 2K reach; anything else is scaled
+    proportionally into range. Zero or negative dimensions are never guessed.
+    """
+    if width <= 0 or height <= 0:
+        raise ValueError("Seedream exact size needs positive width and height.")
+    try:
+        return validate_pixels(width, height, model), []
+    except ValueError as error:
+        reason = str(error).rstrip(".")
+    limits = pixel_limits(model)
+    ratio = min(max(width / height, limits["min_aspect"]), limits["max_aspect"])
+    area = min(max(width * height, limits["min_pixels"]), limits["max_pixels"])
+    label = _table_label(ratio)
+    mapped, note = None, ""
+    if label and area <= SPEC["pixel_constraints"]["max_pixels"]:
+        entries = []
+        for tier, tier_sizes in SPEC["size_table"].items():
+            if label in tier_sizes:
+                w, h = map(int, tier_sizes[label].split("x"))
+                entries.append((abs(w * h - area), tier, f"{w}x{h}"))
+        _, tier, mapped = min(entries)
+        note = f"the official {tier} {label} entry of the Seedream size table"
+    if mapped is None:
+        mapped = _scaled_pixels(ratio, area, model)
+        note = "the nearest legal size with the same aspect ratio"
+    if mapped is None:
+        raise ValueError(f"{reason}.")
+    return mapped, [f"Seedream exact size {width}x{height} is invalid ({reason}); reverse-mapped to {mapped}, {note}."]
 
 
 def aspect_ratio(value: str) -> tuple[str, float]:
@@ -185,15 +269,18 @@ def prompt_has_aspect(prompt: str, aspect: str) -> bool:
     return False
 
 
-def resolve_canvas(size=None, aspect=None, resolution=None, decompose=False, prompt="", aspect_user_requested=False) -> dict:
+def resolve_canvas(size=None, aspect=None, resolution=None, decompose=False, prompt="", aspect_user_requested=False, model=None) -> dict:
     size = size.strip() if isinstance(size, str) else size
     exact = re.fullmatch(r"([0-9]+)\s*[xX]\s*([0-9]+)", size or "")
     if exact and (max(map(int, exact.groups())) >= 100 or min(map(int, exact.groups())) == 0):
         if decompose:
             raise ValueError("Seedream decomposition accepts tiers only, not exact sizes.")
-        pixels = validate_pixels(*map(int, exact.groups()))
+        pixels, mapped = reverse_map_pixels(*map(int, exact.groups()), model=model)
+        warnings = list(mapped)
+        if resolution or aspect:
+            warnings.append("Exact pixel size takes precedence; resolution/aspect were not sent.")
         return {"payload": {"size": pixels}, "requested_size": pixels, "requested_resolution": None, "requested_aspect": None, "reference_size": None,
-                "warnings": ["Exact pixel size takes precedence; resolution/aspect were not sent."] if resolution or aspect else []}
+                "warnings": warnings}
     if exact or (size and ":" in size):
         if aspect and aspect_ratio(size)[0] != aspect_ratio(aspect)[0]:
             raise ValueError("Conflicting Seedream size and aspect ratios.")

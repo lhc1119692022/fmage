@@ -40,8 +40,15 @@ If `FMAGE_CONFIG` was used, add one short note that it overrides the default.
 
 - Before editing, inspect the file and preserve existing providers.
 - If missing and creation is requested, copy from plugin `config/providers.example.json`.
-- Edit non-secret fields normally: active providers, transport, base_url, model, response_format
-  (legacy DALL-E only), async_mode, stream, auth_scheme, generation_config_format, image_field, timeout, and provider names.
+- Edit non-secret fields normally: active providers, default_provider, default_model, transport,
+  base_url, model, models, response_format (legacy DALL-E only), async_mode, stream, auth_scheme,
+  generation_config_format, image_field, timeout, and provider names.
+- A single provider may either configure one model directly (`transport`, `model`, optional `stream`)
+  or configure an aggregator `models` array sharing one `base_url` and `api_key`, where each item
+  specifies `{ "model", "transport", "enabled": true, "stream": false }` (plus optional per-model
+  protocol overrides such as `async_mode`, `auth_scheme`, `image_field`, `timeout`). Top-level
+  `default_provider` and `default_model` select the active default pair; legacy single-model entries
+  remain fully valid.
 - Supported protocols for new providers are `openai-images`, `seedream`,
   `gemini-generate-content`, and `midjourney`. The canonical `seedream` transport
   requires a verified OpenAI-compatible `/v1` relay: JSON `/v1/images/generations`,
@@ -67,7 +74,9 @@ If `FMAGE_CONFIG` was used, add one short note that it overrides the default.
   (explicit quality produces an omission warning). Seedream 5.5 defaults to
   official `2K` and PNG: native tiers are `1K`, `1.5K`, `2K`; unsupported higher
   tiers map down to `2K` with a note. Exact `WIDTHxHEIGHT` requires total area
-  921600..4624220 pixels and aspect ratio 1:16..16:1; GPT edge and pixel-multiple
+  921600..8294400 pixels (Seedream 5.5) or 921600..4624220 (5.0 Pro and opaque IDs)
+  and aspect ratio 1:16..16:1; an invalid size is reverse-mapped to the nearest
+  official size-table entry or scaled into range, with a note. GPT edge and pixel-multiple
   constraints do not apply. Tier and ratio are not converted to exact dimensions;
   preserve aspect wording in prompt. Official size tables are reference mappings.
   Transparent generation requires `background=transparent` and PNG, and the

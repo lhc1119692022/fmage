@@ -851,14 +851,172 @@ function resolveProviderName(config, requestedProvider) {
   );
 }
 
-async function resolveProvider(requestedProvider, requireKey = true) {
-  const config = await readProviderConfig();
-  const providerName = resolveProviderName(config, requestedProvider);
+function defaultActiveProviderName(config) {
+  const activeProviders = configuredActiveProviders(config);
+  const configuredDefault = nonEmptyString(config?.default_provider);
+  return configuredDefault && activeProviders.includes(configuredDefault)
+    ? configuredDefault
+    : activeProviders[0] ?? null;
+}
 
-  const raw = config.providers[providerName];
-  if (!raw || typeof raw !== "object") {
+function providerModelEntries(providerName, raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error(`Provider "${providerName}" does not exist in ${CONFIG_PATH}.`);
   }
+  if (raw.models === undefined) {
+    return [{ model: nonEmptyString(raw.model), transport: nonEmptyString(raw.transport), enabled: true, raw }];
+  }
+  if (!Array.isArray(raw.models) || raw.models.length === 0) {
+    throw new Error(`Provider "${providerName}" models must be a non-empty array in ${CONFIG_PATH}.`);
+  }
+  const seen = new Set();
+  const entries = [];
+  for (let index = 0; index < raw.models.length; index += 1) {
+    const item = raw.models[index];
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error(`Provider "${providerName}" models[${index}] must be an object in ${CONFIG_PATH}.`);
+    }
+    const model = nonEmptyString(item.model);
+    if (!model) {
+      throw new Error(`Provider "${providerName}" models[${index}] must define model in ${CONFIG_PATH}.`);
+    }
+    if (seen.has(model)) {
+      throw new Error(`Provider "${providerName}" defines duplicate model "${model}" in ${CONFIG_PATH}.`);
+    }
+    seen.add(model);
+    if (item.enabled !== undefined && typeof item.enabled !== "boolean") {
+      throw new Error(`Provider "${providerName}" model "${model}" enabled must be a boolean.`);
+    }
+    const enabled = item.enabled !== false;
+    const effectiveRaw = { ...raw, ...item };
+    // In multi-model mode, per-model protocol flags must not inherit a sibling's top-level value.
+    if (!Object.prototype.hasOwnProperty.call(item, "stream")) delete effectiveRaw.stream;
+    if (!Object.prototype.hasOwnProperty.call(item, "async_mode")) delete effectiveRaw.async_mode;
+    if (!Object.prototype.hasOwnProperty.call(item, "transport")) delete effectiveRaw.transport;
+    if (!Object.prototype.hasOwnProperty.call(item, "base_url") || !nonEmptyString(item.base_url)) {
+      effectiveRaw.base_url = raw.base_url;
+    }
+    entries.push({
+      model,
+      transport: nonEmptyString(item.transport),
+      enabled,
+      raw: effectiveRaw,
+    });
+  }
+  return entries;
+}
+
+function matchEnabledModel(entries, requestedModel) {
+  const exact = entries.find((entry) => entry.model === requestedModel);
+  if (exact) return exact;
+  const lowered = requestedModel.toLowerCase();
+  const ciMatches = entries.filter((entry) => entry.model && entry.model.toLowerCase() === lowered);
+  return ciMatches.length === 1 ? ciMatches[0] : null;
+}
+
+function resolveDefaultModelEntry(config, providerName, entries) {
+  const enabled = entries.filter((entry) => entry.enabled);
+  if (!enabled.length) {
+    throw new Error(`Provider "${providerName}" has no enabled models in ${CONFIG_PATH}.`);
+  }
+  const defaultProvider = defaultActiveProviderName(config);
+  const configuredDefaultModel = nonEmptyString(config?.default_model);
+  if (providerName === defaultProvider && configuredDefaultModel) {
+    const matched = matchEnabledModel(enabled, configuredDefaultModel);
+    if (matched) return matched;
+  }
+  return enabled[0];
+}
+
+function resolveProviderAndEntry(config, requestedProvider, requestedModel) {
+  let reqProvider = nonEmptyString(requestedProvider);
+  let reqModel = nonEmptyString(requestedModel);
+  const activeProviders = configuredActiveProviders(config);
+
+  // Support compact "provider/model" selector when it is not an exact provider name.
+  if (
+    reqProvider &&
+    !reqModel &&
+    !Object.prototype.hasOwnProperty.call(config.providers || {}, reqProvider) &&
+    reqProvider.includes("/")
+  ) {
+    const slash = reqProvider.indexOf("/");
+    const head = nonEmptyString(reqProvider.slice(0, slash));
+    const tail = nonEmptyString(reqProvider.slice(slash + 1));
+    if (head && tail) {
+      let headName = null;
+      if (Object.prototype.hasOwnProperty.call(config.providers || {}, head) && activeProviders.includes(head)) {
+        headName = head;
+      } else {
+        const matches = Array.from(
+          new Set(activeProviders.filter((name) => activeProviderMatchesRequest(name, head))),
+        );
+        if (matches.length === 1) headName = matches[0];
+      }
+      if (headName) {
+        reqProvider = headName;
+        reqModel = tail;
+      }
+    }
+  }
+
+  if (!reqProvider && reqModel) {
+    const defaultProvider = defaultActiveProviderName(config);
+    if (defaultProvider && config.providers?.[defaultProvider]) {
+      const defaultEntries = providerModelEntries(defaultProvider, config.providers[defaultProvider]);
+      const matched = matchEnabledModel(defaultEntries.filter((e) => e.enabled), reqModel);
+      if (matched) {
+        return { providerName: defaultProvider, raw: config.providers[defaultProvider], entries: defaultEntries, entry: matched };
+      }
+    }
+    const candidates = [];
+    for (const name of activeProviders) {
+      const raw = config.providers?.[name];
+      if (!raw || typeof raw !== "object") continue;
+      const entries = providerModelEntries(name, raw);
+      const matched = matchEnabledModel(entries.filter((e) => e.enabled), reqModel);
+      if (matched) candidates.push({ providerName: name, raw, entries, entry: matched });
+    }
+    if (candidates.length === 1) return candidates[0];
+    if (candidates.length > 1) {
+      throw new Error(
+        `Model "${reqModel}" is enabled on multiple active providers: ` +
+          `${candidates.map((c) => `${c.providerName}/${c.entry.model}`).join(", ")}. Specify provider explicitly.`,
+      );
+    }
+    throw new Error(
+      `Model "${reqModel}" is not enabled on any active provider in ${normalizeDisplayPath(CONFIG_PATH)}.`,
+    );
+  }
+
+  const providerName = resolveProviderName(config, reqProvider);
+  const raw = config.providers[providerName];
+  const entries = providerModelEntries(providerName, raw);
+  const enabled = entries.filter((entry) => entry.enabled);
+  if (!enabled.length) {
+    throw new Error(`Provider "${providerName}" has no enabled models in ${CONFIG_PATH}.`);
+  }
+  if (reqModel) {
+    const matched = matchEnabledModel(enabled, reqModel);
+    if (!matched) {
+      throw new Error(
+        `Model "${reqModel}" is not enabled on provider "${providerName}" in ${CONFIG_PATH}. ` +
+          `Enabled models: ${enabled.map((e) => e.model).join(", ")}.`,
+      );
+    }
+    return { providerName, raw, entries, entry: matched };
+  }
+  return { providerName, raw, entries, entry: resolveDefaultModelEntry(config, providerName, entries) };
+}
+
+async function resolveProvider(requestedProvider, requireKey = true, requestedModel = null) {
+  const config = await readProviderConfig();
+  const { providerName, raw: providerRaw, entries, entry } = resolveProviderAndEntry(
+    config,
+    requestedProvider,
+    requestedModel,
+  );
+  const raw = entry.raw;
 
   const removedPromptFields = ["compatibility", "compatibility_profile", "prompt_profile", "prompt_policy"];
   const configuredRemovedPromptFields = removedPromptFields.filter((field) =>
@@ -933,6 +1091,8 @@ async function resolveProvider(requestedProvider, requireKey = true) {
     midjourney,
     config,
     raw,
+    providerRaw,
+    models: entries,
   };
 }
 
@@ -1357,7 +1517,7 @@ async function runSpecialFormatCommand(format, rawArgs = {}) {
   if (quality && !SPECIAL_FORMAT_QUALITIES.includes(quality)) {
     throw new Error(`quality must be one of: ${SPECIAL_FORMAT_QUALITIES.join(", ")}.`);
   }
-  const provider = await resolveProvider(rawArgs.provider, !rawArgs.dry_run);
+  const provider = await resolveProvider(rawArgs.provider, !rawArgs.dry_run, rawArgs.model);
   if (!isImage26Provider(provider)) {
     throw new Error(
       `${SPECIAL_FORMAT_TOOL_NAMES[format]} requires an openai-images provider with a gpt-image-2.6 series model; ` +
@@ -1367,6 +1527,7 @@ async function runSpecialFormatCommand(format, rawArgs = {}) {
   const args = enforceQualityPolicy({
     prompt,
     provider: provider.name,
+    model: provider.model,
     ...(quality ? { quality } : {}),
     ...(rawArgs.quality_user_requested === true ? { quality_user_requested: true } : {}),
     ...(rawArgs.timeout !== undefined ? { timeout: rawArgs.timeout } : {}),
@@ -3109,17 +3270,17 @@ function withoutInternalMarkers(args) {
 
 async function runImageCommand(command, args) {
   args = imageEntryArguments(args);
-  const provider = await resolveProvider(args.provider, !args.dry_run);
+  const provider = await resolveProvider(args.provider, !args.dry_run, args.model);
   args = enforceDeliveryPolicy(args, provider);
   const count = requestedImageCount(args);
   if (count > 1) {
-    return submitBatchImageTask(command, args, count);
+    return submitBatchImageTask(command, { ...args, provider: provider.name, model: provider.model }, count);
   }
   return runSingleImageCommand(command, args, provider);
 }
 
 async function runDecompositionCommand(args) {
-  const provider = await resolveProvider(args.provider, !args.dry_run);
+  const provider = await resolveProvider(args.provider, !args.dry_run, args.model);
   if (!isSeedreamProvider(provider)) throw new Error("decompose_image requires a Seedream provider.");
   const images = imageInputPaths(args.images);
   if (images.length !== 1) throw new Error("Seedream decomposition requires exactly one reference image.");
@@ -3141,8 +3302,12 @@ async function runBatchImageCommand(command, args) {
     );
   }
   args = imageEntryArguments(args);
-  const provider = await resolveProvider(args.provider, !args.dry_run);
-  return submitBatchJobs(command, { ...args, provider: provider.name }, batchJobs(args, provider));
+  const provider = await resolveProvider(args.provider, !args.dry_run, args.model);
+  return submitBatchJobs(
+    command,
+    { ...args, provider: provider.name, model: provider.model },
+    batchJobs(args, provider),
+  );
 }
 
 async function submitBatchImageTask(command, args, count) {
@@ -3154,7 +3319,7 @@ async function submitBatchImageTask(command, args, count) {
 
 async function submitBatchJobs(command, args, jobs, legacyPrompt = null) {
   const returnWhen = args.dry_run ? "completed" : batchReturnWhen(args);
-  const provider = await resolveProvider(args.provider, !args.dry_run);
+  const provider = await resolveProvider(args.provider, !args.dry_run, args.model);
   const root = transportOutputRoot(args, provider);
   const outputDir = finalOutputRoot(args, provider);
   const taskId = createTaskId(`${command}_batch`);
@@ -3428,7 +3593,7 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
   if (command !== "decompose" && !nonEmptyString(args.prompt)) throw new Error("The prompt argument must contain one complete image prompt.");
 
   const singleStartedAt = isoNow();
-  const provider = resolvedProvider ?? (await resolveProvider(args.provider, !args.dry_run));
+  const provider = resolvedProvider ?? (await resolveProvider(args.provider, !args.dry_run, args.model));
   if (command !== "decompose" && (args.max_images !== undefined || args.text_recognition !== undefined)) {
     throw new Error("Layer controls are available only through decompose_image.");
   }
@@ -3604,7 +3769,7 @@ async function recoverRemoteImageTask(args) {
   if (args.task_id || !nonEmptyString(args.provider) || !nonEmptyString(args.remote_task_id)) {
     throw new Error("Remote result retrieval requires provider and the full remote_task_id, without task_id.");
   }
-  const provider = await resolveProvider(args.provider, !args.dry_run);
+  const provider = await resolveProvider(args.provider, !args.dry_run, args.model);
   if (isSeedreamProvider(provider)) {
     const argv = [providerTransportScript(provider), "recover"];
     appendOption(argv, "--remote-task-id", args.remote_task_id);
@@ -3716,7 +3881,11 @@ function specialFormatProperties(format) {
     },
     provider: {
       type: "string",
-      description: "Active provider name or unique shorthand with a gpt-image-2.6 series model; omit for default.",
+      description: "Active provider name, unique shorthand, or provider/model selector with a gpt-image-2.6 series model; omit for default.",
+    },
+    model: {
+      type: "string",
+      description: "Optional enabled model ID configured on the selected or default provider; omit for the active default model.",
     },
     quality: {
       type: "string",
@@ -3810,7 +3979,11 @@ function commonProperties(editing = false) {
     prompt_mode: promptModeProperty(),
     provider: {
       type: "string",
-      description: "Active provider name or unique shorthand; omit for default.",
+      description: "Active provider name, unique shorthand, or provider/model selector; omit for default.",
+    },
+    model: {
+      type: "string",
+      description: "Optional enabled model ID configured on the selected or default provider; omit for the active default model.",
     },
     size: {
       type: "string",
@@ -4248,6 +4421,10 @@ function toolDefinitions() {
             type: "string",
             description: "Explicit provider owning remote_task_id; required for remote retrieval.",
           },
+          model: {
+            type: "string",
+            description: "Optional enabled model ID on provider when retrieving remote_task_id from a multi-model provider.",
+          },
           timeout: {
             type: "integer", minimum: 1,
             description: "Optional remote retrieval timeout in seconds.",
@@ -4289,7 +4466,11 @@ function toolDefinitions() {
         properties: {
           provider: {
             type: "string",
-            description: "Active provider full name or unique active shorthand; omit for default.",
+            description: "Active provider full name, unique shorthand, or provider/model selector; omit for default.",
+          },
+          model: {
+            type: "string",
+            description: "Optional enabled model ID on the selected or default provider; omit for default.",
           },
         },
         additionalProperties: false,
@@ -4505,11 +4686,21 @@ async function imageContent(result, options = {}) {
   return content;
 }
 
-async function providerStatus(requestedProvider) {
-  const provider = await resolveProvider(requestedProvider, false);
+async function providerStatus(requestedProvider, requestedModel) {
+  const provider = await resolveProvider(requestedProvider, false, requestedModel);
   const activeProviders = configuredActiveProviders(provider.config);
   const retry = generationRetryPolicy(provider.config);
-  const configuredDefault = nonEmptyString(provider.config.default_provider);
+  const defaultProvider = defaultActiveProviderName(provider.config);
+  let defaultModel = null;
+  if (defaultProvider && provider.config.providers?.[defaultProvider]) {
+    try {
+      const defaultEntries = providerModelEntries(defaultProvider, provider.config.providers[defaultProvider]);
+      defaultModel = resolveDefaultModelEntry(provider.config, defaultProvider, defaultEntries).model;
+    } catch {
+      defaultModel = null;
+    }
+  }
+  const hasMultipleModels = Array.isArray(provider.providerRaw?.models) || provider.models.length > 1;
   const status = {
     config_path: CONFIG_PATH,
     config_source: CONFIG_SOURCE,
@@ -4518,15 +4709,25 @@ async function providerStatus(requestedProvider) {
     node_executable: process.execPath,
     active_provider: provider.config.active_provider,
     active_providers: activeProviders,
-    default_provider: configuredDefault && activeProviders.includes(configuredDefault)
-      ? configuredDefault
-      : activeProviders[0],
+    default_provider: defaultProvider,
+    ...(defaultModel ? { default_model: defaultModel } : {}),
     selected_provider: provider.name,
     transport: provider.transport,
     ...(provider.asyncMode ? { async_mode: true } : {}),
     ...(provider.stream ? { stream: true } : {}),
     base_url: provider.baseUrl,
     model: provider.model,
+    ...(hasMultipleModels
+      ? {
+          models: provider.models.map((item) => ({
+            model: item.model,
+            transport: item.transport,
+            enabled: item.enabled,
+            ...(item.raw.stream === true ? { stream: true } : {}),
+            ...(item.raw.async_mode === true || item.transport === TRANSPORT_MIDJOURNEY ? { async_mode: true } : {}),
+          })),
+        }
+      : {}),
     api_key_configured: provider.apiKeyConfigured,
     api_key_source: provider.apiKeySource,
     available_providers: Object.keys(provider.config.providers),
@@ -4631,7 +4832,7 @@ async function dispatchToolCall(id, params) {
     const request = params.arguments ?? {};
     const result = await runImageCommand("generate", request);
     const responseResult = compactImageResultForResponse(result, request);
-    const provider = await resolveProvider(request.provider, false);
+    const provider = await resolveProvider(request.provider, false, request.model);
     const probe = {
       probe_type: TOOL_PROBE,
       created_at: isoNow(),
@@ -4759,7 +4960,7 @@ async function dispatchToolCall(id, params) {
   }
 
   if (params?.name === TOOL_STATUS) {
-    const status = await providerStatus(params.arguments?.provider);
+    const status = await providerStatus(params.arguments?.provider, params.arguments?.model);
     sendResult(id, {
       content: [
         {

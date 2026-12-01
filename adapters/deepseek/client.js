@@ -68,6 +68,24 @@ window.__ModuleLoader__.load({
 .fmg-key{display:flex;gap:6px;align-items:center}
 .fmg-key>input{flex:1;min-width:0}
 .fmg-models{display:flex;flex-wrap:wrap;gap:6px;max-height:150px;overflow:auto;padding:2px 0}
+.fmg-card[data-off=true] .fmg-provider-fields{opacity:.6}
+.fmg-provider-fields{display:flex;flex-direction:column;gap:10px}
+.fmg-row-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px 12px;align-items:end}
+.fmg-row-key{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.fmg-row-key>.fmg-field{flex:1 1 260px}
+.fmg-row-actions{display:flex;gap:8px;flex:none;align-items:center;min-height:32px}
+.fmg-model-list{display:flex;flex-direction:column;gap:8px}
+.fmg-model-row{border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-1)}
+.fmg-model-row[data-off=true]{opacity:.6}
+/* Groups wrap as whole units, so a narrow card breaks between groups, never inside one. */
+.fmg-model-line{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.fmg-inline{display:flex;align-items:center;gap:6px;min-width:0;flex:1 1 200px}
+.fmg-inline-transport{flex:0 1 210px}
+.fmg-inline>label{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px}
+.fmg-inline>input,.fmg-inline>select{flex:1;min-width:0}
+.fmg-model-controls{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}
+.fmg-stream-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.fmg-stream-toggle[data-disabled=true]{opacity:.55}
 .fmg-model{font:inherit;font-size:12px;padding:3px 9px;border-radius:999px;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fmg-model[aria-pressed=true]{border-color:var(--dsw-alias-state-business-primary);color:var(--dsw-alias-label-primary)}
 .fmg-model:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
@@ -98,9 +116,6 @@ window.__ModuleLoader__.load({
 .fmg-pill-setting-text{min-width:0}
 .fmg-pill-setting-text strong{font-size:13px;font-weight:600}
 .fmg-pill-setting-text p{margin:4px 0 0}
-.fmg-advanced{border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;padding:8px 12px}
-.fmg-advanced>summary{cursor:pointer;font-size:12.5px;color:var(--dsw-alias-label-secondary)}
-.fmg-advanced .fmg-hint{margin:6px 0 0}
 /* Composer pill: sits in the conversation.input.right seat. */
 .fmg-pill{position:relative;display:inline-flex;align-items:center}
 /* Same ghost trigger as the host's composer model selector. */
@@ -109,7 +124,7 @@ window.__ModuleLoader__.load({
 .fmg-pill-button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4c78ff);outline-offset:1px}
 .fmg-pill-button svg{flex:none}
 .fmg-pill-icon{flex:none;color:var(--dsw-alias-brand-primary,#4c78ff)}
-.fmg-pill-label{max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fmg-pill-label{max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fmg-pill-caret{display:inline-flex;flex:none;color:var(--dsw-alias-label-caption,#9ca3af);transition:transform .12s}
 .fmg-pill-button.is-open .fmg-pill-caret{transform:rotate(180deg)}
 @container (max-width:700px){.fmg-pill-caret{display:none}.fmg-pill-button{padding:0 6px 0 8px}}
@@ -218,7 +233,7 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: 'Fmage 生图', title: 'Fmage 生图',
       tabProviders: '提供商', tabWorkflows: '工作流', tabSettings: '设置',
-      groupPaths: '目录', groupRetry: '重试', groupGeneration: '生成', groupTransfer: '配置副本与本机应用',
+      groupDisplay: '界面', groupPaths: '目录', groupRetry: '重试', groupGeneration: '生成', groupTransfer: '配置副本与本机应用',
       effectivePath: '当前生效配置', effectiveDefault: '默认服务', effectiveActive: '已启用服务',
       effectiveSourceDefault: '本机默认', effectiveSourceEnv: 'FMAGE_CONFIG 覆盖',
       effectiveNone: '未设置', effectiveNoActive: '暂无已启用服务', copyPath: '复制路径', pathCopied: '已复制生效配置路径。',
@@ -236,7 +251,14 @@ window.__ModuleLoader__.load({
       importInvalidFile: '所选文件不是有效的 JSON 配置文件。',
       complexity: '复杂度 (complexity)', complexityOff: 'False（不发送）', complexityLow: 'Low', complexityMedium: 'Medium', complexityHigh: 'High',
       complexityHint: '仅对 gpt-image-2.6 系列模型生效，生成与编辑都会发送；2.5 及更早模型永不发送。False 表示不发送，由官方默认按 high 处理。',
-      add: '添加提供商', addWorkflow: '添加工作流',
+      add: '添加提供商', addWorkflow: '添加工作流', addModel: '添加模型', removeModel: '移除模型',
+      modelsSection: '模型列表', modelCount: '{count} 个模型', enableModel: '启用模型 {model}',
+      setDefaultModel: '设为默认模型', defaultModel: '当前默认',
+      stream: '流式响应 (stream=true)', streamShort: '流式',
+      streamHint: '同步模式下发送 stream=true 以接收 SSE 心跳，防止网关静默断流',
+      streamBlockedMidjourney: 'Midjourney 固定走异步模式，不支持 stream=true',
+      streamBlockedAsync: '该模型已开启 async_mode，与 stream=true 互斥',
+      modelsPickHint: '点击上方拉取的模型即可一键添加（再点移除）；输入框仍可手动编辑。',
       name: '名称', transport: 'Transport', baseUrl: 'Base URL', model: 'Model', apiKey: 'API Key',
       legacySeedream: '旧 Seedream 接口已停用。请先确认服务支持同步 Ark 请求与图片响应，再选择对应的 Transport。',
       enable: '启用 {name}', remove: '移除', show: '显示密钥', hide: '隐藏密钥',
@@ -281,9 +303,8 @@ window.__ModuleLoader__.load({
       annFallbackSilent: '没能替换输入框里的图片，改为生图时合成。',
       annSwapped: '输入框里是合成图', annSwappedHint: '发送的是合成图；原图仍保留，发送前可以换回',
       annRestore: '恢复原图', annRestored: '已恢复原图，标注可以继续修改。', annRestoreFailed: '没能恢复原图。',
-      showPill: '在输入栏显示生图胶囊', showPillHint: '关闭后仍可在下方列表切换默认提供商；改动在下一次请求生效。',
-      orderHint: '拖动只改变回退顺序；默认提供商由星标决定。',
-      advanced: '高级：排序与回退',
+      showPill: '在输入栏显示生图胶囊', showPillHint: '关闭后仍可在「提供商」页切换默认提供商；改动在下一次请求生效。',
+      orderHint: '拖动左侧手柄调整回退顺序；默认提供商由星标决定。',
       conflict: '配置文件已在别处修改。', overwrite: '重新读取并覆盖',
       fetchModels: '拉取上游模型', fetchingModels: '拉取中…', noModels: '上游未返回模型。',
       needCredentials: '先填写 Base URL 和 API Key，再拉取模型。',
@@ -304,7 +325,7 @@ window.__ModuleLoader__.load({
     const en = {
       nav: 'Fmage images', title: 'Fmage images',
       tabProviders: 'Providers', tabWorkflows: 'Workflows', tabSettings: 'Settings',
-      groupPaths: 'Folders', groupRetry: 'Retry', groupGeneration: 'Generation', groupTransfer: 'Config copy & local apply',
+      groupDisplay: 'Interface', groupPaths: 'Folders', groupRetry: 'Retry', groupGeneration: 'Generation', groupTransfer: 'Config copy & local apply',
       effectivePath: 'Active config', effectiveDefault: 'Default provider', effectiveActive: 'Enabled providers',
       effectiveSourceDefault: 'Local default', effectiveSourceEnv: 'FMAGE_CONFIG override',
       effectiveNone: 'Not set', effectiveNoActive: 'No enabled providers', copyPath: 'Copy path', pathCopied: 'Active config path copied.',
@@ -322,7 +343,14 @@ window.__ModuleLoader__.load({
       importInvalidFile: 'The selected file is not a valid JSON config file.',
       complexity: 'Complexity', complexityOff: 'False (not sent)', complexityLow: 'Low', complexityMedium: 'Medium', complexityHigh: 'High',
       complexityHint: 'Applies only to gpt-image-2.6 series models, on both generation and edits; never sent to 2.5 or earlier. False omits the field, so the API default (high) applies.',
-      add: 'Add provider', addWorkflow: 'Add workflow',
+      add: 'Add provider', addWorkflow: 'Add workflow', addModel: 'Add model', removeModel: 'Remove model',
+      modelsSection: 'Models', modelCount: '{count} models', enableModel: 'Enable model {model}',
+      setDefaultModel: 'Make default model', defaultModel: 'Default',
+      stream: 'Stream (stream=true)', streamShort: 'Stream',
+      streamHint: 'Send stream=true in sync mode to receive SSE heartbeats and avoid idle gateway timeouts',
+      streamBlockedMidjourney: 'Midjourney is always asynchronous and does not support stream=true',
+      streamBlockedAsync: 'async_mode is enabled for this model and cannot be combined with stream=true',
+      modelsPickHint: 'Click a fetched model to add or remove it; model fields stay editable.',
       name: 'Name', transport: 'Transport', baseUrl: 'Base URL', model: 'Model', apiKey: 'API key',
       legacySeedream: 'Legacy Seedream transport is disabled. Verify synchronous Ark requests and image responses before choosing a transport.',
       enable: 'Enable {name}', remove: 'Remove', show: 'Show key', hide: 'Hide key',
@@ -368,9 +396,8 @@ window.__ModuleLoader__.load({
       annFallbackSilent: 'The composer image could not be swapped, so the marks are flattened at edit time.',
       annSwapped: 'The composer holds the marked copy', annSwappedHint: 'The marked copy is what gets sent; the original is kept and can come back before sending',
       annRestore: 'Restore original', annRestored: 'The original is back; the marks can be edited again.', annRestoreFailed: 'The original could not be restored.',
-      showPill: 'Show the image provider pill in the composer', showPillHint: 'Turning it off keeps the list below and the saved default; changes apply to the next request.',
-      orderHint: 'Dragging only changes the fallback order; the star sets the default provider.',
-      advanced: 'Advanced: order and fallback',
+      showPill: 'Show the image provider pill in the composer', showPillHint: 'Turning it off keeps the Providers tab and the saved default; changes apply to the next request.',
+      orderHint: 'Drag the handle to change fallback order; the star sets the default provider.',
       conflict: 'The config file changed elsewhere.', overwrite: 'Reload and overwrite',
       fetchModels: 'Fetch upstream models', fetchingModels: 'Fetching…', noModels: 'The provider returned no models.',
       needCredentials: 'Fill in the Base URL and API key before fetching models.',
@@ -395,6 +422,7 @@ window.__ModuleLoader__.load({
       grip: 'M9 6h6M9 12h6M9 18h6',
       download: 'M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
       star: 'M12 3.5l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 10l6.1-.9z',
+      trash: 'M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6',
     };
     // Same glyph as the reference composer pill: rounded frame, dot, ridge.
     const pillIcon = () => h('svg', {
@@ -424,17 +452,75 @@ window.__ModuleLoader__.load({
     const SEEDREAM_TRANSPORTS = ['seedream'];
     const isSeedreamTransport = transport => SEEDREAM_TRANSPORTS.includes(transport);
     const key = () => `row-${++uid}`;
+    const providerModelsOf = p => {
+      if (Array.isArray(p?.models) && p.models.length) {
+        return p.models.map(m => ({
+          model: String(m.model ?? ''),
+          transport: String(m.transport ?? p.transport ?? ''),
+          enabled: m.enabled !== false,
+          stream: m.stream === true,
+          async_mode: m.async_mode === true || m.transport === 'midjourney',
+        }));
+      }
+      return [{
+        model: String(p?.model ?? ''),
+        transport: String(p?.transport ?? ''),
+        enabled: true,
+        stream: p?.stream === true,
+        async_mode: p?.async_mode === true || p?.transport === 'midjourney',
+      }];
+    };
+    const inferTransportForModel = (modelId, fallback = 'openai-images') => {
+      const text = String(modelId || '').trim();
+      if (/^(?:models\/)?(?:gemini|nano[-_\s]?banana)/i.test(text)) return 'gemini-generate-content';
+      if (/seedream/i.test(text)) return 'seedream';
+      if (/^(?:mj|midjourney)/i.test(text)) return 'midjourney';
+      return fallback || 'openai-images';
+    };
     // Editable draft rows; `from` remembers the stored name so renames keep unshown fields.
     const toDraft = view => {
       const workflows = view.workflows.map(w => ({ ...w, id: key(), from: w.name, outputs: w.output_node_ids.join(', '), inputsText: JSON.stringify(w.inputs, null, 2) }));
-      const providers = view.providers.map(p => ({ ...p, id: key(), from: p.name, api_key: undefined, revealed: null }));
+      const defaultTransport = (Array.isArray(view.transports) && view.transports[0]) || 'openai-images';
+      const providers = view.providers.map(p => {
+        const models = providerModelsOf(p).map(m => ({
+          id: key(),
+          from_model: m.model,
+          model: m.model,
+          transport: m.transport || defaultTransport,
+          enabled: m.enabled !== false,
+          stream: m.stream === true,
+          async_mode: m.async_mode === true || m.transport === 'midjourney',
+        }));
+        const primary = models.find(m => m.enabled) || models[0];
+        return {
+          ...p,
+          id: key(),
+          from: p.name,
+          transport: primary?.transport || p.transport || defaultTransport,
+          model: primary?.model ?? p.model ?? '',
+          stream: primary?.stream === true,
+          async_mode: primary?.async_mode === true,
+          models,
+          api_key: undefined,
+          revealed: null,
+        };
+      });
+      const defaultProviderRow = providers.find(p => p.name === view.default_provider) || null;
+      const defaultModelName = view.default_model || view.default_provider_model || '';
+      const defaultModelRow = defaultProviderRow
+        ? (defaultProviderRow.models.find(m => m.enabled && m.model === defaultModelName)
+          || defaultProviderRow.models.find(m => m.enabled)
+          || defaultProviderRow.models[0]
+          || null)
+        : null;
       return {
         providers,
         connections: view.workflow_connections.map(c => ({ ...c, id: key(), from: c.name, api_key: undefined, revealed: null })),
         workflows,
         // Both defaults are tracked by row id, so renaming the row keeps the marker.
         defaultWorkflow: (workflows.find(w => w.name === view.active_workflow) || {}).id || null,
-        defaultProvider: (providers.find(p => p.name === view.default_provider) || {}).id || null,
+        defaultProvider: defaultProviderRow ? defaultProviderRow.id : null,
+        defaultModel: defaultModelRow ? defaultModelRow.id : null,
         showProviderPill: view.show_provider_pill !== false,
         output_dir: view.output_dir, cache_dir: view.cache_dir,
         retry_on_failure: view.retry_on_failure === true,
@@ -452,9 +538,29 @@ window.__ModuleLoader__.load({
     function toChanges(draft, t) {
       const active = draft.workflows.find(w => w.id === draft.defaultWorkflow);
       const secret = row => row.api_key === undefined ? {} : { api_key: row.api_key };
+      const defaultProviderRow = draft.providers.find(p => p.id === draft.defaultProvider) || null;
+      const defaultProviderModels = defaultProviderRow ? (Array.isArray(defaultProviderRow.models) ? defaultProviderRow.models : providerModelsOf(defaultProviderRow)) : [];
+      const defaultModelRow = defaultProviderRow
+        ? (defaultProviderModels.find(m => m.id === draft.defaultModel && m.enabled !== false)
+          || defaultProviderModels.find(m => m.enabled !== false)
+          || defaultProviderModels[0]
+          || null)
+        : null;
       return {
-        providers: draft.providers.map(p => ({ name: p.name, from: p.from, enabled: p.enabled, transport: p.transport, base_url: p.base_url, model: p.model,
-          ...secret(p) })),
+        providers: draft.providers.map(p => {
+          const modelRows = Array.isArray(p.models) && p.models.length ? p.models : providerModelsOf(p);
+          return {
+            name: p.name, from: p.from, enabled: p.enabled, base_url: p.base_url,
+            models: modelRows.map(m => ({
+              model: m.model,
+              ...(m.from_model ? { from_model: m.from_model } : {}),
+              transport: m.transport,
+              enabled: m.enabled !== false,
+              stream: m.stream === true,
+            })),
+            ...secret(p),
+          };
+        }),
         workflow_connections: draft.connections.map(c => ({ name: c.name, from: c.from, base_url: c.base_url, ...secret(c) })),
         workflows: draft.workflows.map(w => {
           let inputs;
@@ -464,7 +570,8 @@ window.__ModuleLoader__.load({
             instance_type: w.instance_type, output_node_ids: w.outputs.split(/[,\s]+/).filter(Boolean), inputs };
         }),
         active_workflow: active ? active.name : null,
-        default_provider: (draft.providers.find(p => p.id === draft.defaultProvider) || {}).name || null,
+        default_provider: defaultProviderRow ? defaultProviderRow.name : null,
+        default_model: defaultModelRow && defaultModelRow.model ? defaultModelRow.model : null,
         show_provider_pill: draft.showProviderPill !== false,
         output_dir: draft.output_dir, cache_dir: draft.cache_dir,
         retry_on_failure: draft.retry_on_failure === true, retry_count: retryCountOf(draft.retry_count, t),
@@ -540,9 +647,14 @@ window.__ModuleLoader__.load({
       }, icon(ICON.grip));
     }
 
-    function ProviderCard({ t, row, transports, update, onRemove, onDefault, isDefault, showHandle, setError, open, onToggle, dragging, drop, onDragStart, onDragOver, onDrop, onDragEnd }) {
+    function ProviderCard({ t, row, transports, update, onRemove, onDefault, onDefaultModel, isDefault, defaultModelId, showHandle, setError, open, onToggle, dragging, drop, onDragStart, onDragOver, onDrop, onDragEnd }) {
       const f = field => `fmg-${row.id}-${field}`;
       const remove = () => { if (window.confirm(t('confirmRemove', { name: row.name || '?' }))) onRemove(); };
+      const modelRows = Array.isArray(row.models) && row.models.length
+        ? row.models
+        : [{ id: `${row.id}-m0`, from_model: row.model || null, model: row.model || '', transport: row.transport || transports[0] || 'openai-images', enabled: true, stream: row.stream === true, async_mode: row.async_mode === true }];
+      const primaryModel = modelRows.find(m => m.enabled) || modelRows[0];
+      const fetchTransport = transports.includes(primaryModel?.transport) ? primaryModel.transport : (transports[0] || 'openai-images');
       const IDLE_MODELS = { base: '', transport: '', loading: false, error: '', items: null };
       const [modelList, setModelList] = useState(IDLE_MODELS);
       // Fetching is an upstream call, so it needs the same two inputs the call
@@ -550,9 +662,58 @@ window.__ModuleLoader__.load({
       const keyReady = row.api_key === undefined
         ? Boolean(row.api_key_set || row.api_key_env)
         : Boolean(row.api_key.trim());
+      const syncModels = nextModels => {
+        const primary = nextModels.find(m => m.enabled) || nextModels[0];
+        update({
+          models: nextModels,
+          model: primary?.model ?? '',
+          transport: primary?.transport ?? row.transport,
+          stream: primary?.stream === true,
+        });
+      };
+      const updateModel = (modelId, patch) => {
+        syncModels(modelRows.map(m => {
+          if (m.id !== modelId) return m;
+          const next = { ...m, ...patch };
+          if (next.transport === 'midjourney' || next.async_mode) next.stream = false;
+          return next;
+        }));
+      };
+      const addModelRow = (initial = {}) => {
+        const nextTransport = initial.transport || fetchTransport;
+        const nextRow = {
+          id: key(),
+          from_model: null,
+          model: initial.model || '',
+          transport: nextTransport,
+          enabled: true,
+          stream: false,
+          async_mode: nextTransport === 'midjourney',
+        };
+        syncModels([...modelRows, nextRow]);
+      };
+      const removeModelRow = modelId => {
+        if (modelRows.length <= 1) return;
+        syncModels(modelRows.filter(m => m.id !== modelId));
+      };
+      const toggleFetchedModel = modelName => {
+        const existing = modelRows.find(m => m.model === modelName);
+        if (existing) {
+          if (modelRows.length > 1) removeModelRow(existing.id);
+          return;
+        }
+        const inferred = transports.includes(inferTransportForModel(modelName, fetchTransport))
+          ? inferTransportForModel(modelName, fetchTransport)
+          : fetchTransport;
+        if (modelRows.length === 1 && !String(modelRows[0].model || '').trim()) {
+          updateModel(modelRows[0].id, { model: modelName, transport: inferred });
+          return;
+        }
+        addModelRow({ model: modelName, transport: inferred });
+      };
       const fetchModels = async () => {
         const base = row.base_url;
-        const transport = row.transport;
+        const transport = fetchTransport;
         if (!String(base).trim() || !keyReady) {
           setModelList({ base, transport, loading: false, error: t('needCredentials'), items: null });
           return;
@@ -569,13 +730,19 @@ window.__ModuleLoader__.load({
         }
       };
       // A fetched list belongs to the form values it was requested for.
-      const currentModels = modelList.base === row.base_url && modelList.transport === row.transport ? modelList : null;
+      const currentModels = modelList.base === row.base_url ? modelList : null;
       const models = currentModels && currentModels.items && currentModels.items.length
-        ? h('div', { className: 'fmg-models' }, currentModels.items.map(model => h('button', {
-          key: model, type: 'button', className: 'fmg-model', 'aria-pressed': row.model === model,
-          onClick: () => update({ model }),
-        }, model)))
+        ? h('div', { className: 'fmg-models' }, currentModels.items.map(model => {
+          const selected = modelRows.some(m => m.model === model);
+          return h('button', {
+            key: model, type: 'button', className: 'fmg-model', 'aria-pressed': selected,
+            onClick: () => toggleFetchedModel(model),
+          }, model);
+        }))
         : null;
+      const summaryText = modelRows.length > 1
+        ? `${primaryModel?.model ? `${primaryModel.model} · ` : ''}${t('modelCount', { count: modelRows.length })}`
+        : `${primaryModel?.model || ''}${primaryModel?.stream ? ' · SSE' : ''}`;
       return h('li', {
         className: 'fmg-card',
         'data-off': String(!row.enabled), 'data-dragging': String(dragging), 'data-drop': drop || undefined,
@@ -589,30 +756,81 @@ window.__ModuleLoader__.load({
             type: 'button', className: 'fmg-toggle', onClick: onToggle, 'aria-expanded': open, title: t(open ? 'collapse' : 'expand'),
           },
             h('span', { className: 'fmg-name' }, row.name || '—', isDefault ? ` · ${t('default')}` : ''),
-            open ? null : h('span', { className: 'fmg-sub' }, row.model)),
+            open ? null : h('span', { className: 'fmg-sub' }, summaryText)),
           h(IconButton, {
             label: t(isDefault ? 'default' : 'setDefault'), path: ICON.star, onClick: onDefault,
             disabled: !row.enabled || isDefault, className: isDefault ? 'fmg-star-on' : undefined,
           }),
           h(Switch, { checked: row.enabled, label: t('enable', { name: row.name }), onChange: enabled => update({ enabled }) })),
-        open ? h('div', { className: 'fmg-fields' },
-          Field({ id: f('name'), label: t('name'), children: h('input', { id: f('name'), value: row.name, onChange: e => update({ name: e.target.value }) }) }),
-          Field({ id: f('transport'), label: t('transport'), children: h(Select, { id: f('transport'), value: row.transport, options: transports, retired: true, onChange: transport => update({ transport }) }) }),
-          row.transport && !transports.includes(row.transport) ? h('p', { className: 'fmg-hint fmg-error', role: 'alert' }, t('legacySeedream')) : null,
-          Field({ id: f('base'), label: t('baseUrl'), wide: true, children: h('input', { id: f('base'), value: row.base_url, spellCheck: false, onChange: e => update({ base_url: e.target.value }) }) }),
-          // Credentials come before the model so the form follows the order the
+        open ? h('div', { className: 'fmg-provider-fields' },
+          // Row 1: name and address side by side; the address gets the wider column.
+          h('div', { className: 'fmg-row-pair' },
+            Field({ id: f('name'), label: t('name'), children: h('input', { id: f('name'), value: row.name, onChange: e => update({ name: e.target.value }) }) }),
+            Field({ id: f('base'), label: t('baseUrl'), children: h('input', { id: f('base'), value: row.base_url, spellCheck: false, onChange: e => update({ base_url: e.target.value }) }) })),
+          // Row 2: credentials with the model actions beside them, in the order the
           // upstream call needs: a URL and a key are what make fetching possible.
-          Field({ id: f('key'), label: t('apiKey'), wide: true, children: h(SecretField, { t, row, kind: 'provider', id: f('key'), onChange: update, setError }) }),
-          Field({ id: f('model'), label: t('model'), wide: true, children: h(React.Fragment, null,
-            h('div', { className: 'fmg-key' },
-              h('input', { id: f('model'), value: row.model, spellCheck: false, onChange: e => update({ model: e.target.value }) }),
-              h(IconButton, { label: t('fetchModels'), path: ICON.download, onClick: fetchModels, disabled: currentModels?.loading })),
-            currentModels?.loading ? h('p', { className: 'fmg-hint' }, t('fetchingModels')) : null,
-            currentModels?.error ? h('p', { className: 'fmg-hint fmg-error', role: 'alert' }, currentModels.error) : null,
-            currentModels?.items && !currentModels.items.length ? h('p', { className: 'fmg-hint' }, t('noModels')) : null,
-            models,
-            models ? h('p', { className: 'fmg-hint' }, t('modelsHint')) : null) }),
-          null) : null,
+          h('div', { className: 'fmg-row-key' },
+            Field({ id: f('key'), label: t('apiKey'), children: h(SecretField, { t, row, kind: 'provider', id: f('key'), onChange: update, setError }) }),
+            h('div', { className: 'fmg-row-actions' },
+              h(Button, { size: 'sm', variant: 'outline', onClick: fetchModels, disabled: currentModels?.loading },
+                currentModels?.loading ? t('fetchingModels') : t('fetchModels')),
+              h(Button, { size: 'sm', variant: 'outline', onClick: () => addModelRow() }, t('addModel')))),
+          currentModels?.error ? h('p', { className: 'fmg-hint fmg-error', role: 'alert' }, currentModels.error) : null,
+          currentModels?.items && !currentModels.items.length ? h('p', { className: 'fmg-hint' }, t('noModels')) : null,
+          models,
+          models ? h('p', { className: 'fmg-hint' }, t('modelsPickHint')) : null,
+          h('div', { className: 'fmg-model-list', role: 'group', 'aria-label': t('modelsSection') }, modelRows.map((m, idx) => {
+            const mf = field => `fmg-${row.id}-${m.id}-${field}`;
+            const isMidjourney = m.transport === 'midjourney';
+            const isAsync = m.async_mode === true && !isMidjourney;
+            const streamDisabled = isMidjourney || isAsync;
+            const streamTitle = isMidjourney ? t('streamBlockedMidjourney')
+              : isAsync ? t('streamBlockedAsync')
+                : `${t('stream')}: ${t('streamHint')}`;
+            const modelIsDefault = isDefault && (m.id === defaultModelId || (!defaultModelId && idx === 0));
+            // One line per model: inline labels, inputs, then stream, default, enable and remove.
+            return h('div', { key: m.id, className: 'fmg-model-row', 'data-off': String(!m.enabled) },
+              h('div', { className: 'fmg-model-line' },
+                h('span', { className: 'fmg-inline' },
+                  h('label', { htmlFor: mf('model') }, t('model')),
+                  h('input', {
+                    id: mf('model'), value: m.model, spellCheck: false,
+                    onChange: e => updateModel(m.id, { model: e.target.value }),
+                  })),
+                h('span', { className: 'fmg-inline fmg-inline-transport' },
+                  h('label', { htmlFor: mf('transport') }, t('transport')),
+                  h(Select, {
+                    id: mf('transport'), value: m.transport, options: transports, retired: true,
+                    onChange: transport => updateModel(m.id, { transport }),
+                  })),
+                h('span', { className: 'fmg-model-controls' },
+                  h('span', { className: 'fmg-stream-toggle', 'data-disabled': String(streamDisabled), title: streamTitle },
+                    h(Switch, {
+                      checked: !streamDisabled && m.stream === true,
+                      disabled: streamDisabled,
+                      label: `${m.model || row.name || '?'} ${t('stream')}`,
+                      onChange: stream => { if (!streamDisabled) updateModel(m.id, { stream }); },
+                    }),
+                    h('span', null, t('streamShort'))),
+                  h(IconButton, {
+                    label: t(modelIsDefault ? 'defaultModel' : 'setDefaultModel'),
+                    path: ICON.star,
+                    onClick: () => onDefaultModel && onDefaultModel(m.id),
+                    disabled: !row.enabled || !m.enabled || modelIsDefault,
+                    className: modelIsDefault ? 'fmg-star-on' : undefined,
+                  }),
+                  modelRows.length > 1
+                    ? h(Switch, {
+                      checked: m.enabled !== false,
+                      label: t('enableModel', { model: m.model || `#${idx + 1}` }),
+                      onChange: enabled => updateModel(m.id, { enabled }),
+                    })
+                    : null,
+                  modelRows.length > 1
+                    ? h(IconButton, { label: t('removeModel'), path: ICON.trash, onClick: () => removeModelRow(m.id) })
+                    : null)),
+              m.transport && !transports.includes(m.transport) ? h('p', { className: 'fmg-hint fmg-error', role: 'alert' }, t('legacySeedream')) : null);
+          }))) : null,
         open ? h('div', { className: 'fmg-actions' },
           h(Button, { size: 'sm', variant: 'ghost', onClick: remove }, t('remove'))) : null);
     }
@@ -660,6 +878,7 @@ window.__ModuleLoader__.load({
         moveTo: (fromId, toId, pos) => { setDraft(d => ({ ...d, [field]: reorder(d[field], fromId, toId, pos) })); setDirty(true); },
         remove: id => { setDraft(d => ({ ...d, [field]: d[field].filter(r => r.id !== id) })); setDirty(true); },
         add: row => { setDraft(d => ({ ...d, [field]: [...d[field], row] })); setDirty(true); },
+        prepend: row => { setDraft(d => ({ ...d, [field]: [row, ...d[field]] })); setDirty(true); },
       };
     }
     function FmageSection({ t }) {
@@ -676,9 +895,7 @@ window.__ModuleLoader__.load({
       const [importMode, setImportMode] = useState('merge');
       const [pendingImport, setPendingImport] = useState(null);
       const importInputRef = useRef(null);
-      // Ordering is the fallback path now that the pill and the star set the
-      // default, so its handles stay behind a disclosure.
-      const [advanced, setAdvanced] = useState(false);
+      const panelRef = useRef(null);
       // Collapsed by default; the summary row keeps the list scannable.
       const [open, setOpen] = useState(() => new Set());
       const IDLE = { list: null, from: null, over: null, pos: null };
@@ -736,12 +953,19 @@ window.__ModuleLoader__.load({
       };
       const set = patch => { setDraft(d => ({ ...d, ...patch })); setDirty(true); };
       const addProvider = () => {
+        const firstTransport = view.transports[0] || 'openai-images';
+        const firstModel = {
+          id: key(), from_model: null, model: '', transport: firstTransport,
+          enabled: true, stream: false, async_mode: firstTransport === 'midjourney',
+        };
         const row = {
-          id: key(), from: null, name: '', enabled: true, transport: view.transports[0], base_url: '', model: '',
+          id: key(), from: null, name: '', enabled: true, transport: firstTransport, base_url: '', model: '',
+          stream: false, async_mode: false, models: [firstModel],
           api_key: '', api_key_set: false, api_key_masked: '', api_key_env: '', revealed: null,
         };
-        providers.add(row);
+        providers.prepend(row);
         setOpen(prev => new Set(prev).add(row.id));
+        if (panelRef.current) panelRef.current.scrollTop = 0;
       };
       const addWorkflow = () => workflows.add({
         id: key(), from: null, name: '', connection: connectionNames[0] || '', workflow_id: '',
@@ -826,25 +1050,21 @@ window.__ModuleLoader__.load({
       };
       const panels = {
         providers: [
-          h('div', { key: 'pill-toggle', className: 'fmg-pill-setting' },
-            h('div', { className: 'fmg-pill-setting-text' },
-              h('strong', null, t('showPill')),
-              h('p', { className: 'fmg-hint' }, t('showPillHint'))),
-            h(Switch, { checked: draft.showProviderPill, label: t('showPill'), onChange: showProviderPill => set({ showProviderPill }) })),
-          h('details', {
-            key: 'advanced', className: 'fmg-advanced', open: advanced,
-            onToggle: event => setAdvanced(event.currentTarget.open),
-          },
-            h('summary', null, t('advanced')),
-            h('p', { className: 'fmg-hint' }, t('orderHint'))),
-          h('ul', { key: 'l', className: 'fmg-list', ...listProps('providers', providers) }, draft.providers.map(row => h(ProviderCard, {
-            key: row.id, t, row, transports: view.transports, setError,
-            open: open.has(row.id), onToggle: () => toggleOpen(row.id),
-            isDefault: row.id === draft.defaultProvider, showHandle: advanced,
-            onDefault: () => set({ defaultProvider: row.id }),
-            ...dragProps('providers', row.id, providers, draft.providers),
-            update: (patch, d) => providers.update(row.id, patch, d), onRemove: () => providers.remove(row.id),
-          }))),
+          draft.providers.length > 1 ? h('p', { key: 'order-hint', className: 'fmg-hint' }, t('orderHint')) : null,
+          h('ul', { key: 'l', className: 'fmg-list', ...listProps('providers', providers) }, draft.providers.map(row => {
+            const firstEnabledModel = (Array.isArray(row.models) ? row.models : []).find(m => m.enabled !== false) || row.models?.[0];
+            return h(ProviderCard, {
+              key: row.id, t, row, transports: view.transports, setError,
+              open: open.has(row.id), onToggle: () => toggleOpen(row.id),
+              isDefault: row.id === draft.defaultProvider,
+              defaultModelId: row.id === draft.defaultProvider ? draft.defaultModel : null,
+              showHandle: true,
+              onDefault: () => set({ defaultProvider: row.id, defaultModel: firstEnabledModel ? firstEnabledModel.id : null }),
+              onDefaultModel: modelId => set({ defaultProvider: row.id, defaultModel: modelId }),
+              ...dragProps('providers', row.id, providers, draft.providers),
+              update: (patch, d) => providers.update(row.id, patch, d), onRemove: () => providers.remove(row.id),
+            });
+          })),
           h(React.Fragment, { key: 'e' }, empty(draft.providers)),
         ],
         workflows: [
@@ -864,7 +1084,13 @@ window.__ModuleLoader__.load({
           }))),
           h(React.Fragment, { key: 'we' }, empty(draft.workflows)),
         ],
-        settings: [group('paths', t('groupPaths'), [
+        settings: [group('display', t('groupDisplay'), [
+          h('div', { key: 'pill-toggle', className: 'fmg-setting' },
+            h('div', { className: 'fmg-setting-main' },
+              h('span', { className: 'fmg-setting-title' }, t('showPill')),
+              h('p', { className: 'fmg-hint' }, t('showPillHint'))),
+            h(Switch, { checked: draft.showProviderPill, label: t('showPill'), onChange: showProviderPill => set({ showProviderPill }) })),
+        ]), group('paths', t('groupPaths'), [
           h('p', { key: 'i', className: 'fmg-intro' }, t('pathHint')),
           h('div', { key: 'f', className: 'fmg-fields' },
             Field({ id: 'fmg-out', label: t('outputDir'), children: h('input', { id: 'fmg-out', value: draft.output_dir, spellCheck: false, onChange: e => set({ output_dir: e.target.value }) }) }),
@@ -967,7 +1193,7 @@ window.__ModuleLoader__.load({
           }, label)))),
         // Keyed by tab so a new panel starts at its own top instead of keeping
         // the previous tab's scroll offset.
-        h('div', { key: tab, role: 'tabpanel', id: `fmg-panel-${tab}`, 'aria-labelledby': `fmg-tab-${tab}`, className: 'fmg-panel' }, panels[tab]),
+        h('div', { key: tab, ref: panelRef, role: 'tabpanel', id: `fmg-panel-${tab}`, 'aria-labelledby': `fmg-tab-${tab}`, className: 'fmg-panel' }, panels[tab]),
         h('div', { className: 'fmg-bar' },
           // The add action belongs to the reserved button area, so nothing renders below it.
           tab === 'providers' ? h(Button, { size: 'sm', variant: 'outline', onClick: addProvider }, t('add')) : null,
@@ -1686,9 +1912,13 @@ window.__ModuleLoader__.load({
             const providers = Array.isArray(config.providers) ? config.providers : [];
             const active = providers.find(item => item.name === config.default_provider && item.enabled)
               || providers.find(item => item.enabled) || null;
-            const supported = Boolean(active) && active.transport === 'openai-images' && isMarkupModel(active.model);
+            const activeModels = active ? providerModelsOf(active).filter(m => m.enabled !== false) : [];
+            const activeModel = activeModels.find(m => m.model === (config.default_model || config.default_provider_model))
+              || activeModels[0]
+              || (active ? { transport: active.transport, model: active.model } : null);
+            const supported = Boolean(activeModel) && activeModel.transport === 'openai-images' && isMarkupModel(activeModel.model);
             setCapable(supported);
-            setSeedream(isSeedreamTransport(active?.transport));
+            setSeedream(isSeedreamTransport(activeModel?.transport));
           }).catch(() => { /* config unavailable: keep the current mode */ });
         };
         sync();
@@ -2873,12 +3103,22 @@ window.__ModuleLoader__.load({
       const t = pillText;
       // Re-read on open so a settings edit made in another surface is visible.
       const toggle = () => { if (!open) void load(); setOpen(!open); };
-      const select = async name => {
+      const select = async (providerName, modelName) => {
         if (pending) return;
-        if (view && name === view.default_provider) { setOpen(false); return; }
+        const currentDefaultModel = view?.default_model || view?.default_provider_model || '';
+        if (view && providerName === view.default_provider && modelName === currentDefaultModel) {
+          setOpen(false);
+          return;
+        }
         setPending(true); setError('');
         try {
-          const next = await request(ROUTE, { method: 'PUT', body: JSON.stringify({ revision: view.revision, changes: { default_provider: name } }) });
+          const next = await request(ROUTE, {
+            method: 'PUT',
+            body: JSON.stringify({
+              revision: view.revision,
+              changes: { default_provider: providerName, default_model: modelName },
+            }),
+          });
           setView(next); setOpen(false);
         } catch (e) {
           setError(e.message);
@@ -2887,34 +3127,59 @@ window.__ModuleLoader__.load({
       };
 
       if (!view || view.show_provider_pill === false) return null;
-      const enabled = view.providers.filter(provider => provider.enabled);
-      if (!enabled.length) return null;
-      const current = enabled.find(provider => provider.name === view.default_provider) || enabled[0];
+      const enabledProviders = view.providers.filter(provider => provider.enabled);
+      if (!enabledProviders.length) return null;
+      const options = [];
+      for (const provider of enabledProviders) {
+        const ready = Boolean(provider.api_key_set || provider.api_key_env);
+        const enabledModels = providerModelsOf(provider).filter(m => m.enabled !== false && m.model);
+        const rows = enabledModels.length ? enabledModels : [{ model: provider.model || '', transport: provider.transport || '', stream: provider.stream === true }];
+        for (const entry of rows) {
+          options.push({
+            key: `${provider.name}\0${entry.model}`,
+            provider: provider.name,
+            model: entry.model,
+            transport: entry.transport,
+            stream: entry.stream === true,
+            ready,
+            multiModel: rows.length > 1,
+          });
+        }
+      }
+      if (!options.length) return null;
+      const activeDefaultModel = view.default_model || view.default_provider_model || '';
+      const current = options.find(o => o.provider === view.default_provider && o.model === activeDefaultModel)
+        || options.find(o => o.provider === view.default_provider)
+        || options[0];
+      const pillLabel = current.multiModel && current.model
+        ? `${current.provider} · ${current.model}`
+        : current.provider;
       return h('div', { className: 'fmg-pill' },
         h('button', {
           type: 'button', ref: buttonRef, className: `fmg-pill-button${open ? ' is-open' : ''}`,
-          'aria-haspopup': 'menu', 'aria-expanded': open, title: t('pillTitle'), onClick: toggle,
+          'aria-haspopup': 'menu', 'aria-expanded': open,
+          title: `${current.provider} · ${current.model || '—'}`,
+          onClick: toggle,
         },
           pillIcon(),
-          h('span', { className: 'fmg-pill-label' }, current.name),
+          h('span', { className: 'fmg-pill-label' }, pillLabel),
           h('span', { className: 'fmg-pill-caret', 'aria-hidden': true },
             h('svg', { width: 10, height: 10, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
               h('path', { d: 'M4 10l4-4 4 4' })))),
         open && menu ? portal(h('div', { ref: menuRef, className: 'fmg-pill-menu', role: 'menu', 'aria-label': t('pillTitle'), style: menu },
           h('div', { className: 'fmg-pill-list' },
-            enabled.map(provider => {
-              const active = provider.name === current.name;
-              const ready = Boolean(provider.api_key_set || provider.api_key_env);
+            options.map(option => {
+              const active = option.key === current.key;
               return h('button', {
-                key: provider.name, type: 'button', role: 'menuitemradio', 'aria-checked': active,
+                key: option.key, type: 'button', role: 'menuitemradio', 'aria-checked': active,
                 className: 'fmg-pill-option', disabled: pending,
-                title: `${provider.name} · ${provider.model || '—'}${ready ? '' : ` · ${t('pillKeyMissing')}`}`,
-                onClick: () => { void select(provider.name); },
+                title: `${option.provider} · ${option.model || '—'}${option.stream ? ' · SSE' : ''}${option.ready ? '' : ` · ${t('pillKeyMissing')}`}`,
+                onClick: () => { void select(option.provider, option.model); },
               },
                 h('span', { className: 'fmg-pill-text' },
-                  h('span', { className: 'fmg-pill-provider' }, provider.name),
+                  h('span', { className: 'fmg-pill-provider' }, option.provider),
                   h('span', { className: 'fmg-pill-sep', 'aria-hidden': true }, '·'),
-                  h('span', { className: 'fmg-pill-model' }, provider.model || '—')),
+                  h('span', { className: 'fmg-pill-model' }, option.model || '—')),
                 h('span', { className: 'fmg-pill-check', 'aria-hidden': true }, active
                   ? h('svg', {
                     width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',

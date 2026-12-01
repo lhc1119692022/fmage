@@ -730,6 +730,7 @@ def resolve_size(args: argparse.Namespace, image_paths: list[Path], primary_inde
         size=args.size, aspect=args.aspect, resolution=args.resolution,
         prompt=read_prompt(args),
         aspect_user_requested=getattr(args, "aspect_user_requested", False),
+        model=getattr(args, "model", None),
     )
     return canvas["payload"]["size"], canvas["warnings"]
 

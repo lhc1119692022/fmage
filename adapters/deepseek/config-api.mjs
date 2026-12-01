@@ -160,8 +160,11 @@ function modelApiKey(body, stored) {
 /** Fetch the upstream model list for the current (possibly unsaved) provider form. */
 export async function listProviderModels(path, body, options = {}) {
   if (!isObject(body)) throw new ConfigError('Model list request must be a JSON object.');
-  const transport = text(body.transport, 'transport', { required: true });
-  if (!TRANSPORTS.includes(transport)) throw new ConfigError(`Unsupported transport: ${transport}.`);
+  const rawTransport = body.transport === undefined || body.transport === '' || body.transport === 'auto'
+    ? 'openai-images'
+    : text(body.transport, 'transport', { required: true });
+  if (!TRANSPORTS.includes(rawTransport)) throw new ConfigError(`Unsupported transport: ${rawTransport}.`);
+  const transport = rawTransport;
   const base = httpUrl(body.base_url, 'base_url');
   const { config } = await load(path);
   const storedName = typeof body.provider === 'string' ? body.provider : '';
@@ -206,6 +209,43 @@ function normalizeRetryCount(value) {
   return Number.isInteger(value) && value >= 0 && value <= MAX_RETRY_COUNT ? value : DEFAULT_RETRY_COUNT;
 }
 
+/** Normalize a stored provider's model entries (multi-model array or legacy single model). */
+export function normalizeProviderModels(p) {
+  if (!isObject(p)) return [];
+  if (Array.isArray(p.models) && p.models.length > 0) {
+    return p.models.filter(isObject).map(entry => {
+      const transport = String(entry.transport ?? '');
+      const asyncMode = entry.async_mode === true || transport === 'midjourney';
+      return {
+        model: String(entry.model ?? ''),
+        transport,
+        enabled: entry.enabled !== false,
+        stream: entry.stream === true,
+        async_mode: asyncMode,
+      };
+    });
+  }
+  const transport = String(p.transport ?? '');
+  const model = String(p.model ?? '');
+  if (!transport && !model) return [];
+  return [{
+    model,
+    transport,
+    enabled: true,
+    stream: p.stream === true,
+    async_mode: p.async_mode === true || transport === 'midjourney',
+  }];
+}
+
+function resolveDefaultModelForProvider(config, providerObj) {
+  const models = normalizeProviderModels(providerObj);
+  const enabled = models.filter(m => m.enabled && m.model);
+  if (!enabled.length) return models[0]?.model ?? '';
+  const configured = typeof config?.default_model === 'string' ? config.default_model.trim() : '';
+  if (configured && enabled.some(m => m.model === configured)) return configured;
+  return enabled[0].model;
+}
+
 /** Build the page view; secrets are masked. */
 export function view(path, { exists, revision, config }, meta = {}) {
   const providers = isObject(config.providers) ? config.providers : {};
@@ -221,8 +261,8 @@ export function view(path, { exists, revision, config }, meta = {}) {
   const defaultProvider = configuredDefault !== '' && active.includes(configuredDefault)
     ? configuredDefault
     : (active[0] ?? null);
-  const defaultProviderModel = defaultProvider && isObject(providers[defaultProvider])
-    ? String(providers[defaultProvider].model ?? '')
+  const defaultModel = defaultProvider && isObject(providers[defaultProvider])
+    ? resolveDefaultModelForProvider(config, providers[defaultProvider])
     : '';
   return {
     path, exists, revision,
@@ -231,13 +271,21 @@ export function view(path, { exists, revision, config }, meta = {}) {
     transports: TRANSPORTS,
     runninghubOrigins: RUNNINGHUB_ORIGINS, instanceTypes: INSTANCE_TYPES,
     default_provider: defaultProvider,
-    default_provider_model: defaultProviderModel,
+    default_model: defaultModel,
+    default_provider_model: defaultModel,
     show_provider_pill: config.show_provider_pill !== false,
     providers: ordered.map(name => {
       const p = isObject(providers[name]) ? providers[name] : {};
+      const models = normalizeProviderModels(p);
+      const primary = models.find(m => m.enabled) || models[0] || {
+        model: String(p.model ?? ''), transport: String(p.transport ?? ''), stream: p.stream === true, async_mode: p.async_mode === true,
+      };
       return {
-        name, enabled: active.includes(name), transport: String(p.transport ?? ''),
-        base_url: String(p.base_url ?? ''), model: String(p.model ?? ''),
+        name, enabled: active.includes(name), transport: primary.transport,
+        base_url: String(p.base_url ?? ''), model: primary.model,
+        stream: primary.stream === true,
+        async_mode: primary.async_mode === true,
+        models,
         api_key_set: typeof p.api_key === 'string' && p.api_key !== '', api_key_masked: maskSecret(p.api_key),
         api_key_env: typeof p.api_key_env === 'string' ? p.api_key_env : '',
       };
@@ -303,6 +351,29 @@ function validInputs(inputs, field) {
   return inputs;
 }
 
+function validateStreamOption(streamValue, { transport, asyncMode, label }) {
+  if (streamValue === undefined) return undefined;
+  if (typeof streamValue !== 'boolean') throw new ConfigError(`${label}.stream must be a boolean.`);
+  if (streamValue) {
+    if (transport === 'midjourney') {
+      throw new ConfigError(`${label}: midjourney is asynchronous and does not support stream.`);
+    }
+    if (asyncMode === true) {
+      throw new ConfigError(`${label}: cannot enable both async_mode and stream.`);
+    }
+  }
+  return streamValue;
+}
+
+function validateModelTransport(transport, { key, enabled, storedTransport, baseUrl }) {
+  if (!TRANSPORTS.includes(transport) && !(storedTransport !== null && enabled !== true &&
+    transport === storedTransport && LEGACY_SEEDREAM_TRANSPORTS.includes(transport))) {
+    throw new ConfigError(`${key}: unsupported transport ${transport}; choose a verified synchronous Seedream provider before enabling.`);
+  }
+  if (transport === 'seedream') canonicalSeedreamBase(baseUrl);
+  if (SEEDREAM_TRANSPORTS.includes(transport)) seedreamApiBase(transport, baseUrl);
+}
+
 /**
  * Apply one submitted page state onto the stored config. Each row may carry
  * `from` (its stored name) so renames keep unshown fields.
@@ -320,18 +391,97 @@ export function applyUpdate(config, update) {
       if (!isObject(row)) throw new ConfigError(`providers[${index}] must be an object.`);
       const key = name(row.name, `providers[${index}].name`, seen);
       const from = typeof row.from === 'string' && Object.hasOwn(oldProviders, row.from) ? row.from : null;
-      const target = from && isObject(oldProviders[from]) ? structuredClone(oldProviders[from]) : {};
-      const transport = text(row.transport, `${key}.transport`, { required: true });
-      if (!TRANSPORTS.includes(transport) && !(from && row.enabled !== true &&
-        transport === oldProviders[from].transport && LEGACY_SEEDREAM_TRANSPORTS.includes(transport))) {
-        throw new ConfigError(`${key}: unsupported transport ${transport}; choose a verified synchronous Seedream provider before enabling.`);
+      const oldProvider = from && isObject(oldProviders[from]) ? oldProviders[from] : null;
+      const target = oldProvider ? structuredClone(oldProvider) : {};
+      const baseUrl = httpUrl(row.base_url, `${key}.base_url`);
+      target.base_url = baseUrl;
+
+      if (Array.isArray(row.models)) {
+        if (row.models.length === 0) throw new ConfigError(`${key}: at least one model is required.`);
+        const oldModelList = oldProvider && Array.isArray(oldProvider.models)
+          ? oldProvider.models.filter(isObject)
+          : (oldProvider && oldProvider.model ? [oldProvider] : []);
+        const oldModelsByName = new Map(oldModelList.map(item => [String(item.model ?? ''), item]));
+        const seenModels = new Set();
+        const builtModels = [];
+        for (const [mIndex, modelRow] of row.models.entries()) {
+          if (!isObject(modelRow)) throw new ConfigError(`${key}.models[${mIndex}] must be an object.`);
+          const modelId = text(modelRow.model, `${key}.models[${mIndex}].model`, { required: true, max: 200 });
+          if (seenModels.has(modelId)) throw new ConfigError(`${key}: duplicate model ${modelId}.`);
+          seenModels.add(modelId);
+          const fromModel = typeof modelRow.from_model === 'string' && oldModelsByName.has(modelRow.from_model)
+            ? oldModelsByName.get(modelRow.from_model)
+            : (oldModelsByName.has(modelId) ? oldModelsByName.get(modelId) : null);
+          const transport = text(modelRow.transport, `${key}.${modelId}.transport`, { required: true });
+          const modelEnabled = modelRow.enabled !== false;
+          validateModelTransport(transport, {
+            key: `${key}.${modelId}`,
+            enabled: row.enabled === true && modelEnabled,
+            storedTransport: fromModel ? String(fromModel.transport ?? '') : null,
+            baseUrl,
+          });
+          // Preserve per-model unshown fields (async_mode, auth_scheme, image_field, timeout, etc.).
+          const entry = fromModel && Array.isArray(oldProvider?.models)
+            ? structuredClone(fromModel)
+            : {};
+          if (fromModel && !Array.isArray(oldProvider?.models)) {
+            for (const extra of ['async_mode', 'auth_scheme', 'generation_config_format', 'image_field', 'response_format', 'timeout']) {
+              if (fromModel[extra] !== undefined) entry[extra] = structuredClone(fromModel[extra]);
+            }
+          }
+          entry.model = modelId;
+          entry.transport = transport;
+          entry.enabled = modelEnabled;
+          if (transport === 'seedream' || LEGACY_SEEDREAM_TRANSPORTS.includes(transport)) delete entry.model_family;
+          const streamVal = validateStreamOption(modelRow.stream, {
+            transport,
+            asyncMode: entry.async_mode === true,
+            label: `${key}.${modelId}`,
+          });
+          if (streamVal === true) entry.stream = true;
+          else if (streamVal === false) delete entry.stream;
+          builtModels.push(entry);
+        }
+        const primary = builtModels.find(m => m.enabled) || builtModels[0];
+        if (builtModels.length === 1 && builtModels[0].enabled) {
+          const only = builtModels[0];
+          delete target.models;
+          target.transport = only.transport;
+          target.model = only.model;
+          for (const extra of ['async_mode', 'auth_scheme', 'generation_config_format', 'image_field', 'response_format', 'timeout']) {
+            if (only[extra] !== undefined) target[extra] = only[extra];
+          }
+          if (only.stream === true) target.stream = true;
+          else delete target.stream;
+          if (only.transport === 'seedream' || LEGACY_SEEDREAM_TRANSPORTS.includes(only.transport)) delete target.model_family;
+        } else {
+          target.models = builtModels;
+          target.transport = primary.transport;
+          target.model = primary.model;
+          delete target.stream;
+          if (primary.transport === 'seedream' || LEGACY_SEEDREAM_TRANSPORTS.includes(primary.transport)) delete target.model_family;
+        }
+      } else {
+        const transport = text(row.transport, `${key}.transport`, { required: true });
+        validateModelTransport(transport, {
+          key,
+          enabled: row.enabled === true,
+          storedTransport: oldProvider ? String(oldProvider.transport ?? '') : null,
+          baseUrl,
+        });
+        target.transport = transport;
+        target.model = text(row.model, `${key}.model`, { required: true, max: 200 });
+        if (transport === 'seedream' || LEGACY_SEEDREAM_TRANSPORTS.includes(transport)) delete target.model_family;
+        const streamVal = validateStreamOption(row.stream, {
+          transport,
+          asyncMode: target.async_mode === true,
+          label: key,
+        });
+        if (streamVal === true) target.stream = true;
+        else if (streamVal === false) delete target.stream;
+        delete target.models;
       }
-      target.transport = transport;
-      target.base_url = httpUrl(row.base_url, `${key}.base_url`);
-      if (transport === 'seedream') canonicalSeedreamBase(target.base_url);
-       if (SEEDREAM_TRANSPORTS.includes(transport)) seedreamApiBase(transport, target.base_url);
-      target.model = text(row.model, `${key}.model`, { required: true, max: 200 });
-      if (transport === 'seedream' || LEGACY_SEEDREAM_TRANSPORTS.includes(transport)) delete target.model_family;
+
       if (!from && row.api_key === undefined) target.api_key = '';
       applySecret(target, row.api_key, `${key}.api_key`);
       providers[key] = target;
@@ -393,6 +543,14 @@ export function applyUpdate(config, update) {
       ? ''
       : text(update.default_provider, 'default_provider', { max: 100 });
   }
+  if (update.default_model !== undefined) {
+    if (update.default_model !== null && typeof update.default_model !== 'string') {
+      throw new ConfigError('default_model must be a string or null.');
+    }
+    const modelVal = update.default_model === null ? '' : text(update.default_model, 'default_model', { max: 200 });
+    if (modelVal) next.default_model = modelVal;
+    else delete next.default_model;
+  }
   if (update.show_provider_pill !== undefined) {
     if (typeof update.show_provider_pill !== 'boolean') throw new ConfigError('show_provider_pill must be a boolean.');
     next.show_provider_pill = update.show_provider_pill;
@@ -430,6 +588,19 @@ export function applyUpdate(config, update) {
   if (typeof next.default_provider === 'string' && next.default_provider !== ''
     && !activeAfter.includes(next.default_provider)) {
     next.default_provider = '';
+  }
+  const effectiveDefaultProvider = (typeof next.default_provider === 'string' && next.default_provider !== ''
+    && activeAfter.includes(next.default_provider))
+    ? next.default_provider
+    : (activeAfter[0] ?? null);
+  if (typeof next.default_model === 'string' && next.default_model !== '') {
+    const defObj = effectiveDefaultProvider && isObject(next.providers?.[effectiveDefaultProvider])
+      ? next.providers[effectiveDefaultProvider]
+      : null;
+    const enabledModels = normalizeProviderModels(defObj).filter(m => m.enabled && m.model).map(m => m.model);
+    if (!enabledModels.includes(next.default_model)) {
+      delete next.default_model;
+    }
   }
   return next;
 }
@@ -469,20 +640,60 @@ function validateImportedConfig(raw) {
   for (const [rawKey, entry] of Object.entries(providersObj)) {
     if (!isObject(entry)) throw new ConfigError(`providers.${rawKey} must be an object.`);
     const key = name(rawKey, `providers.${rawKey}`, seenProviders);
-    const transport = text(entry.transport, `${key}.transport`, { required: true });
     const enabled = activeSet.has(key);
-    if (!TRANSPORTS.includes(transport) && !(!enabled && LEGACY_SEEDREAM_TRANSPORTS.includes(transport))) {
-      throw new ConfigError(`${key}: unsupported transport ${transport}.`);
-    }
     const base_url = httpUrl(entry.base_url, `${key}.base_url`);
-    if (transport === 'seedream') canonicalSeedreamBase(base_url);
-    if (SEEDREAM_TRANSPORTS.includes(transport)) seedreamApiBase(transport, base_url);
-    const model = text(entry.model, `${key}.model`, { required: true, max: 200 });
     const cleaned = structuredClone(entry);
-    cleaned.transport = transport;
     cleaned.base_url = base_url;
-    cleaned.model = model;
-    if (transport === 'seedream' || LEGACY_SEEDREAM_TRANSPORTS.includes(transport)) delete cleaned.model_family;
+
+    if (Array.isArray(entry.models) && entry.models.length > 0) {
+      const seenModels = new Set();
+      const cleanedModels = [];
+      for (const [mIndex, item] of entry.models.entries()) {
+        if (!isObject(item)) throw new ConfigError(`${key}.models[${mIndex}] must be an object.`);
+        const mId = text(item.model, `${key}.models[${mIndex}].model`, { required: true, max: 200 });
+        if (seenModels.has(mId)) throw new ConfigError(`${key}: duplicate model ${mId}.`);
+        seenModels.add(mId);
+        const mTransport = text(item.transport, `${key}.${mId}.transport`, { required: true });
+        const mEnabled = item.enabled !== false;
+        if (!TRANSPORTS.includes(mTransport) && !(!(enabled && mEnabled) && LEGACY_SEEDREAM_TRANSPORTS.includes(mTransport))) {
+          throw new ConfigError(`${key}.${mId}: unsupported transport ${mTransport}.`);
+        }
+        if (mTransport === 'seedream') canonicalSeedreamBase(base_url);
+        if (SEEDREAM_TRANSPORTS.includes(mTransport)) seedreamApiBase(mTransport, base_url);
+        validateStreamOption(item.stream, {
+          transport: mTransport,
+          asyncMode: item.async_mode === true,
+          label: `${key}.${mId}`,
+        });
+        const cleanItem = structuredClone(item);
+        cleanItem.model = mId;
+        cleanItem.transport = mTransport;
+        cleanItem.enabled = mEnabled;
+        if (mTransport === 'seedream' || LEGACY_SEEDREAM_TRANSPORTS.includes(mTransport)) delete cleanItem.model_family;
+        cleanedModels.push(cleanItem);
+      }
+      const primary = cleanedModels.find(m => m.enabled) || cleanedModels[0];
+      cleaned.models = cleanedModels;
+      cleaned.transport = primary.transport;
+      cleaned.model = primary.model;
+    } else {
+      const transport = text(entry.transport, `${key}.transport`, { required: true });
+      if (!TRANSPORTS.includes(transport) && !(!enabled && LEGACY_SEEDREAM_TRANSPORTS.includes(transport))) {
+        throw new ConfigError(`${key}: unsupported transport ${transport}.`);
+      }
+      if (transport === 'seedream') canonicalSeedreamBase(base_url);
+      if (SEEDREAM_TRANSPORTS.includes(transport)) seedreamApiBase(transport, base_url);
+      const model = text(entry.model, `${key}.model`, { required: true, max: 200 });
+      validateStreamOption(entry.stream, {
+        transport,
+        asyncMode: entry.async_mode === true,
+        label: key,
+      });
+      cleaned.transport = transport;
+      cleaned.model = model;
+      if (transport === 'seedream' || LEGACY_SEEDREAM_TRANSPORTS.includes(transport)) delete cleaned.model_family;
+    }
+
     if (cleaned.api_key !== undefined) applySecret(cleaned, cleaned.api_key, `${key}.api_key`);
     else cleaned.api_key = '';
     providers[key] = cleaned;

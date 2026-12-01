@@ -68,8 +68,11 @@ class SeedreamMcpTests(unittest.TestCase):
             result = self.call(config, "generate_image", {"prompt": "image", "size": "1920x1080",
                 "resolution_user_requested": True, "dry_run": True, "verbose": True})
             self.assertEqual(result["request"]["size"], "1920x1080")
-            self.call(config, "generate_image", {"prompt": "image", "size": "3200x3200",
-                "resolution_user_requested": True, "dry_run": True}, expect_error=True)
+            # Opaque IDs keep the conservative 5.0 Pro range; an invalid size is reverse-mapped, not rejected.
+            mapped = self.call(config, "generate_image", {"prompt": "image", "size": "3200x3200",
+                "resolution_user_requested": True, "dry_run": True, "verbose": True})
+            self.assertEqual(mapped["request"]["size"], "2048x2048")
+            self.assertTrue(any("reverse-mapped" in item for item in mapped.get("notes", [])), mapped)
             self.call(config, "generate_svg", {"prompt": "icon", "dry_run": True}, expect_error=True)
             self.call(config, "generate_image", {"prompt": "image", "markup": "not-a-file", "dry_run": True}, expect_error=True)
 

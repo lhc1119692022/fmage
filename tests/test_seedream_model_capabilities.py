@@ -57,13 +57,44 @@ class SeedreamCanvasTests(unittest.TestCase):
                                     ('1.7K', '1.5K'), ('2048px', '2K')):
             with self.subTest(requested=requested):
                 self.assertEqual(models.resolve_canvas(resolution=requested)['payload'], {'size': expected})
-        for value in ('512px', '0K', 'garbage'):
+        for value in ('0K', 'garbage'):
             with self.assertRaises(ValueError):
                 models.resolve_canvas(resolution=value)
+        below = models.resolve_canvas(resolution='512px')
+        self.assertEqual(below['payload'], {'size': '1K'})
+        self.assertTrue(any('up to 1K' in item for item in below['warnings']))
         self.assertEqual(models.resolve_canvas(size='1920x1080', resolution='4K', aspect='1:1')['payload'], {'size': '1920x1080'})
-        for size in ('512x512', '4096x4096', '0x1920'):
-            with self.assertRaises(ValueError):
-                models.resolve_canvas(size=size)
+        with self.assertRaises(ValueError):
+            models.resolve_canvas(size='0x1920')
+
+    def test_invalid_exact_sizes_reverse_map_to_official_table_or_range(self):
+        cases = (
+            # (size, model, expected, note fragment)
+            ('512x512', 'doubao-seedream-5-0-pro-260128', '1024x1024', 'official 1K 1:1'),
+            ('640x360', 'doubao-seedream-5-5-260128', '1424x800', 'official 1K 16:9'),
+            ('4096x4096', 'doubao-seedream-5-0-pro-260128', '2048x2048', 'official 2K 1:1'),
+            ('7680x3292', None, '3136x1344', 'official 2K 21:9'),
+            ('4096x4096', 'doubao-seedream-5-5-260128', '2880x2880', 'same aspect ratio'),
+            ('600x500', 'seedream-5.0-pro', None, 'same aspect ratio'),
+            ('8000x100', None, None, 'same aspect ratio'),
+        )
+        for size, model, expected, fragment in cases:
+            with self.subTest(size=size, model=model):
+                canvas = models.resolve_canvas(size=size, model=model)
+                mapped = canvas['payload']['size']
+                if expected:
+                    self.assertEqual(mapped, expected)
+                width, height = map(int, mapped.split('x'))
+                self.assertEqual(models.validate_pixels(width, height, model), mapped)
+                self.assertTrue(any('reverse-mapped' in item and fragment in item for item in canvas['warnings']), canvas['warnings'])
+        # 5.5 accepts up to 2880x2880 natively; 5.0 Pro and unrecognized IDs keep the 2K x 1.1025 cap.
+        self.assertEqual(models.resolve_canvas(size='2880x2160', model='doubao-seedream-5-5-260128')['warnings'], [])
+        self.assertEqual(models.resolve_canvas(size='2880x2160', model='seedream-5.0-pro')['payload']['size'], '2368x1776')
+        self.assertEqual(models.resolve_canvas(size='2880x2160', model='ep-20261201-opaque')['payload']['size'], '2368x1776')
+        # Legal sizes pass unchanged and decomposition still refuses exact sizes.
+        self.assertEqual(models.resolve_canvas(size='2048x1024', model='seedream-5.0-pro')['warnings'], [])
+        with self.assertRaises(ValueError):
+            models.resolve_canvas(size='512x512', decompose=True)
 
     def test_aspect_is_prompt_only_on_both_roots(self):
         for name in models.TRANSPORTS:

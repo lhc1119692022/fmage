@@ -78,8 +78,156 @@ test('client.js parses cleanly, matches zh/en locale keys and renders settings w
   const serialized = JSON.stringify(loadedTree);
   assert.match(serialized, /FMAGE_CONFIG 覆盖/);
   assert.match(serialized, /808-SD/);
+  assert.match(serialized, /在输入栏显示生图胶囊/);
   assert.match(serialized, /导出副本（不含密钥）/);
   assert.match(serialized, /从外部 providers\.json 副本应用到本机/);
+});
+
+test('settings prepends new providers at top, exposes per-model stream=true, and pill switches provider+model', async () => {
+  let stateValues = [];
+  let stateIndex = 0;
+  const setStateFns = [];
+  const reactStub = {
+    Fragment: Symbol('Fragment'),
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useState: initial => {
+      const idx = stateIndex++;
+      if (!(idx in stateValues)) stateValues[idx] = typeof initial === 'function' ? initial() : initial;
+      const setter = next => {
+        stateValues[idx] = typeof next === 'function' ? next(stateValues[idx]) : next;
+      };
+      setStateFns[idx] = setter;
+      return [stateValues[idx], setter];
+    },
+    useEffect: () => {},
+    useCallback: fn => fn,
+    useRef: current => ({ current }),
+  };
+
+  let lastPut = null;
+  const multiView = {
+    path: '/demo/providers.json', exists: true, revision: 'rev-1', config_source: 'host-default',
+    active_providers: ['Hub'], default_provider: 'Hub', default_model: 'gpt-image-2.5', default_provider_model: 'gpt-image-2.5',
+    show_provider_pill: true,
+    transports: ['openai-images', 'seedream', 'gemini-generate-content', 'midjourney'],
+    runninghubOrigins: ['https://www.runninghub.ai'], instanceTypes: ['default'],
+    providers: [{
+      name: 'Hub', enabled: true, transport: 'openai-images', base_url: 'https://hub.example/v1', model: 'gpt-image-2.5',
+      stream: true, async_mode: false, api_key_set: true, api_key_masked: 'sk-***', api_key_env: '',
+      models: [
+        { model: 'gpt-image-2.5', transport: 'openai-images', enabled: true, stream: true, async_mode: false },
+        { model: 'gemini-3.1-flash-image', transport: 'gemini-generate-content', enabled: true, stream: false, async_mode: false },
+        { model: 'mj-v8.2', transport: 'midjourney', enabled: false, stream: false, async_mode: true },
+      ],
+    }],
+    workflow_connections: [], workflows: [], active_workflow: null, output_dir: '', cache_dir: '',
+    retry_on_failure: false, retry_count: 2, complexity: false,
+  };
+
+  let registered;
+  const source = readFileSync(new URL('../adapters/deepseek/client.js', import.meta.url), 'utf8');
+  const style = { dataset: {}, remove() {} };
+  const doc = { querySelector: () => null, createElement: () => style, head: { append() {} }, addEventListener() {}, removeEventListener() {} };
+  const fetchStub = async (_url, init) => {
+    if (init && init.method === 'PUT') {
+      lastPut = JSON.parse(init.body);
+      return { ok: true, status: 200, json: async () => ({ ...multiView, ...lastPut.changes }) };
+    }
+    return { ok: true, status: 200, json: async () => multiView };
+  };
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load: entry => { registered = entry; } }, innerWidth: 1200, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
+    document: doc,
+    fetch: fetchStub,
+  });
+  const primitives = {
+    Button: ({ children, ...props }) => reactStub.createElement('button', props, children),
+    Switch: ({ checked, disabled, label, onChange }) => reactStub.createElement('button', { role: 'switch', 'aria-checked': checked, disabled, 'aria-label': label, onClick: () => onChange?.(!checked) }),
+  };
+  const plugin = registered.factory(id => id === '@deepseek-ai/dsh-client-ui-primitives' ? primitives : id === 'react' ? reactStub : {});
+  let dictionaries; let settingsComp; let pillComp;
+  plugin.apply({
+    effect: fn => fn(),
+    inject: () => {},
+    get: () => undefined,
+    locale: { register: (ns, dicts) => { dictionaries = { ns, dicts }; return () => {}; }, bind: () => key => dictionaries.dicts.zh[key] ?? key },
+    slots: {
+      inject: (_name, cb) => cb(),
+      register: (options, c) => {
+        if (options.name === 'settings.section') settingsComp = c;
+        if (options.id === 'fmage-provider') pillComp = c;
+      },
+    },
+  });
+
+  const findNodes = (node, pred, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach(item => findNodes(item, pred, out)); return out; }
+    if (pred(node)) out.push(node);
+    if (Array.isArray(node.children)) findNodes(node.children, pred, out);
+    return out;
+  };
+  const t = key => dictionaries.dicts.zh[key] ?? key;
+
+  // 1. Render Settings on providers tab with multi-model card open, then click "添加提供商" -> prepends at index 0.
+  const hubDraft = {
+    providers: [{
+      id: 'p-hub', from: 'Hub', name: 'Hub', enabled: true, transport: 'openai-images', base_url: 'https://hub.example/v1', model: 'gpt-image-2.5',
+      stream: true, async_mode: false, api_key: undefined, api_key_set: true, api_key_masked: 'sk-***', api_key_env: '', revealed: null,
+      models: [
+        { id: 'm1', from_model: 'gpt-image-2.5', model: 'gpt-image-2.5', transport: 'openai-images', enabled: true, stream: true, async_mode: false },
+        { id: 'm2', from_model: 'gemini-3.1-flash-image', model: 'gemini-3.1-flash-image', transport: 'gemini-generate-content', enabled: true, stream: false, async_mode: false },
+        { id: 'm3', from_model: 'mj-v8.2', model: 'mj-v8.2', transport: 'midjourney', enabled: false, stream: false, async_mode: true },
+      ],
+    }],
+    defaultProvider: 'p-hub', defaultModel: 'm1', showProviderPill: true,
+    connections: [], workflows: [], defaultWorkflow: null,
+    output_dir: '', cache_dir: '', retry_on_failure: false, retry_count: '2', complexity: false,
+  };
+  stateValues = [multiView, hubDraft, false, false, '', '', false, 'providers', 'merge', null, new Set(['p-hub']), { list: null, from: null, over: null, pos: null }];
+  stateIndex = 0;
+  const tree = settingsComp({ t, close() {} });
+  assert.doesNotMatch(JSON.stringify(tree), /在输入栏显示生图胶囊/, 'pill switch lives in Settings tab, not Providers tab');
+  // Expand the ProviderCard element to inspect its drag handle and stream=true controls.
+  const providerCards = findNodes(tree, n => typeof n.type === 'function' && n.type.name === 'ProviderCard');
+  assert.equal(providerCards.length, 1);
+  assert.equal(providerCards[0].props.showHandle, true, 'drag handle is visible by default without an Advanced toggle');
+  const savedIndex = stateIndex;
+  const cardTree = providerCards[0].type(providerCards[0].props);
+  stateIndex = savedIndex;
+  const streamToggles = findNodes(cardTree, n => n.props?.className === 'fmg-stream-toggle');
+  assert.equal(streamToggles.length, 3, 'every model row renders a stream=true toggle');
+  assert.equal(streamToggles[0].props['data-disabled'], 'false');
+  assert.equal(streamToggles[2].props['data-disabled'], 'true', 'midjourney disables stream=true');
+  // Compact layout: name + Base URL share one row, API key + model actions share one row,
+  // and each model row keeps label, input, transport, stream, default and enable on one line.
+  const pairRow = findNodes(cardTree, n => n.props?.className === 'fmg-row-pair')[0];
+  assert.match(JSON.stringify(pairRow), /名称[\s\S]*Base URL/);
+  const keyRow = findNodes(cardTree, n => n.props?.className === 'fmg-row-key')[0];
+  assert.match(JSON.stringify(keyRow), /API Key[\s\S]*拉取上游模型[\s\S]*添加模型/);
+  const lines = findNodes(cardTree, n => n.props?.className === 'fmg-model-line');
+  assert.equal(lines.length, 3);
+  const firstLine = JSON.stringify(lines[0]);
+  for (const part of ['"Model"', '"Transport"', 'fmg-stream-toggle', '设为默认模型|当前默认', '启用模型', '移除模型']) {
+    assert.match(firstLine, new RegExp(part), `model line contains ${part}`);
+  }
+
+  // Click "添加提供商" button -> new card prepends to index 0 (top of the list).
+  const addBtn = findNodes(tree, n => n.props?.onClick && n.children?.includes('添加提供商'))[0];
+  assert.ok(addBtn, 'add provider button exists');
+  addBtn.props.onClick();
+  assert.equal(stateValues[1].providers.length, 2);
+  assert.equal(stateValues[1].providers[0].from, null, 'new provider is prepended at index 0');
+  assert.equal(stateValues[1].providers[1].name, 'Hub', 'existing provider shifts below');
+
+  // 2. Render ProviderPill open: only enabled models (2 of 3) appear, clicking second writes default_provider + default_model.
+  stateValues = [multiView, true, false, '', { left: 10, bottom: 10 }];
+  stateIndex = 0;
+  const pillTree = pillComp();
+  const menuOptions = findNodes(pillTree, n => n.props?.role === 'menuitemradio');
+  assert.equal(menuOptions.length, 2, 'disabled model mj-v8.2 is excluded from composer pill');
+  await menuOptions[1].props.onClick();
+  assert.deepEqual(lastPut.changes, { default_provider: 'Hub', default_model: 'gemini-3.1-flash-image' });
 });
 
 test('client registers the Fmage settings section and renders its loading state', { skip: !available && 'DSH checkout not found' }, () => {

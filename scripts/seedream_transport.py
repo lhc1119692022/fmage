@@ -182,6 +182,7 @@ def build_payload(args):
         decompose,
         prompt or "",
         aspect_user_requested=bool(getattr(args, "aspect_user_requested", False)),
+        model=args.model,
     )
     payload = {"model": args.model, **canvas["payload"], "output_format": args.output_format,
                "response_format": args.response_format, "watermark": False,

@@ -429,3 +429,134 @@ test('applyImport previews and merges exported copy while preserving existing ke
     error => error instanceof ConfigError && error.status === 409,
   );
 });
+
+test('multi-model provider supports mixed transports, per-model stream=true, default_model and preserves extras', async t => {
+  const config = {
+    active_providers: ['hub'],
+    default_provider: 'hub',
+    default_model: 'gemini-3.1-flash-image',
+    providers: {
+      hub: {
+        base_url: 'https://hub.example/v1',
+        api_key: SECRET,
+        transport: 'openai-images',
+        model: 'gpt-image-2.5',
+        models: [
+          { model: 'gpt-image-2.5', transport: 'openai-images', enabled: true, stream: true, image_field: 'image[]' },
+          { model: 'gemini-3.1-flash-image', transport: 'gemini-generate-content', enabled: true, auth_scheme: 'bearer' },
+          { model: 'mj-v8.2', transport: 'midjourney', enabled: false },
+        ],
+      },
+    },
+  };
+  const { api, path } = await fixture(t, config);
+  const initial = await api.read();
+  assert.equal(initial.default_provider, 'hub');
+  assert.equal(initial.default_model, 'gemini-3.1-flash-image');
+  assert.equal(initial.default_provider_model, 'gemini-3.1-flash-image');
+  assert.equal(initial.providers[0].models.length, 3);
+  assert.equal(initial.providers[0].models[0].stream, true);
+  assert.equal(initial.providers[0].models[2].async_mode, true);
+
+  // Update models: enable stream on Gemini, keep MJ disabled, preserve image_field/auth_scheme.
+  const updated = await api.update({
+    revision: initial.revision,
+    changes: {
+      providers: [{
+        name: 'hub',
+        from: 'hub',
+        enabled: true,
+        base_url: 'https://hub.example/v1',
+        models: [
+          { model: 'gpt-image-2.5', from_model: 'gpt-image-2.5', transport: 'openai-images', enabled: true, stream: true },
+          { model: 'gemini-3.1-flash-image', from_model: 'gemini-3.1-flash-image', transport: 'gemini-generate-content', enabled: true, stream: true },
+          { model: 'mj-v8.2', from_model: 'mj-v8.2', transport: 'midjourney', enabled: false, stream: false },
+        ],
+      }],
+      default_provider: 'hub',
+      default_model: 'gemini-3.1-flash-image',
+    },
+  });
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(saved.default_model, 'gemini-3.1-flash-image');
+  assert.equal(saved.providers.hub.api_key, SECRET);
+  assert.equal(saved.providers.hub.models[0].image_field, 'image[]');
+  assert.equal(saved.providers.hub.models[1].auth_scheme, 'bearer');
+  assert.equal(saved.providers.hub.models[1].stream, true);
+  assert.equal(saved.providers.hub.stream, undefined, 'top-level stream omitted for multi-model provider');
+
+  // Validation: midjourney stream=true rejected, duplicate models rejected, empty models rejected.
+  await assert.rejects(
+    api.update({
+      revision: updated.revision,
+      changes: {
+        providers: [{
+          name: 'hub', from: 'hub', enabled: true, base_url: 'https://hub.example/v1',
+          models: [{ model: 'mj-v8.2', transport: 'midjourney', enabled: true, stream: true }],
+        }],
+      },
+    }),
+    /midjourney.*does not support stream/,
+  );
+  await assert.rejects(
+    api.update({
+      revision: updated.revision,
+      changes: {
+        providers: [{
+          name: 'hub', from: 'hub', enabled: true, base_url: 'https://hub.example/v1',
+          models: [
+            { model: 'dup', transport: 'openai-images', enabled: true },
+            { model: 'dup', transport: 'seedream', enabled: true },
+          ],
+        }],
+      },
+    }),
+    /duplicate model/,
+  );
+  await assert.rejects(
+    api.update({
+      revision: updated.revision,
+      changes: {
+        providers: [{ name: 'hub', from: 'hub', enabled: true, base_url: 'https://hub.example/v1', models: [] }],
+      },
+    }),
+    /at least one model/,
+  );
+
+  // Disabling the default model clears stale default_model and collapses to single-model layout when 1 enabled remains.
+  const collapsed = await api.update({
+    revision: updated.revision,
+    changes: {
+      providers: [{
+        name: 'hub', from: 'hub', enabled: true, base_url: 'https://hub.example/v1',
+        models: [{ model: 'gpt-image-2.5', from_model: 'gpt-image-2.5', transport: 'openai-images', enabled: true, stream: true }],
+      }],
+      default_provider: 'hub',
+      default_model: 'gemini-3.1-flash-image',
+    },
+  });
+  const savedCollapsed = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(savedCollapsed.providers.hub.models, undefined);
+  assert.equal(savedCollapsed.providers.hub.model, 'gpt-image-2.5');
+  assert.equal(savedCollapsed.providers.hub.stream, true);
+  assert.equal(savedCollapsed.providers.hub.image_field, 'image[]');
+  assert.equal(savedCollapsed.default_model, undefined);
+  assert.equal(collapsed.default_model, 'gpt-image-2.5');
+});
+
+test('multi-model provider rejects stream=true when per-model async_mode=true', async t => {
+  const { api } = await fixture(t, base());
+  const { revision } = await api.read();
+  await assert.rejects(
+    api.update({
+      revision,
+      changes: {
+        providers: [{
+          name: 'a', from: 'a', enabled: true, base_url: 'https://a.example/v1',
+          models: [{ model: 'gpt-image-2', from_model: 'gpt-image-2', transport: 'openai-images', enabled: true, stream: true }],
+        }],
+      },
+    }),
+    /cannot enable both async_mode and stream/,
+  );
+});

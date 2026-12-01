@@ -37,28 +37,26 @@ python scripts/refresh_local_runtime.py --check            # 只读校验安装�
 
 在 Desktop 的「设置」左侧导航中打开「Fmage 生图」，即可可视化编辑 `providers.json`：
 
-- 提供商：添加、删除、启用/关闭，拖动或置顶调整优先级（启用列表从上到下即 `active_providers` 顺序，
-  第一个为默认）。也可以直接拖动卡片左侧手柄改顺序，或点卡片右侧的置顶按钮把该提供商移到最前。
-  卡片默认折叠，只显示优先级、名称与 transport/model 摘要；展开后名称与 transport 同行，其余按填写顺序
-  依次是 Base URL、API Key 和 Model。只显示 `transport`（下拉选择）、`base_url`、`api_key` 和 `model`，
-  其他字段保存时原样保留。
-- Model 输入框右侧的拉取按钮会按当前 Base URL 和 API Key 请求上游模型列表，结果显示在输入框下方；
-  点击某个模型即可切换，输入框本身仍可手动编辑。上游不可用或返回 404 时会明确提示，不会阻塞手工填写。
+- 提供商：添加、删除、启用/关闭，拖动调整回退顺序或星标设默认；新增提供商卡片直接在列表**最顶部**创建并自动展开。
+  卡片默认折叠，只显示名称、默认标记与模型摘要；展开后只需填写一次名称、Base URL 与 API Key，下方「模型列表」支持为同一平台配置一个或多个模型，每个模型可独立选择 `transport`、`stream=true`（同步 SSE 心跳开关，与 `async_mode`/`midjourney` 自动互斥）、启用状态和默认星标，其余协议字段保存时原样保留。
+- 「拉取上游模型」按钮会按当前 Base URL 和 API Key 请求上游模型列表，结果显示在模型列表上方；
+  点击某个模型芯片即可一键添加或移除（并按模型 ID 自动预选对应 `transport`），输入框本身仍可手动编辑。上游不可用或返回 404 时会明确提示，不会阻塞手工填写。
   Base URL 或密钥缺失时不会再发出上游请求，而是就地提示先补齐这两项。
 - API Key 默认以首尾字符加星号显示，点击眼睛图标才向本机 Host 读取并显示完整值；留空不改动即保留原密钥。
 - 工作流：RunningHub 连接只保留 API Key 可编辑，不显示名称，Base URL 固定为国际站
   `https://www.runninghub.ai`；工作流配置只有工作流 ID、输出节点、实例类型、输入映射和默认工作流。
 - 顶部状态摘要：固定显示当前生效的 `providers.json` 路径（并标明是宿主默认还是 `FMAGE_CONFIG` 环境变量覆盖）、当前默认服务和已启用服务列表，与 MCP 服务端读取路径完全一致。
-- 设置：一个标签内分四组。
+- 设置：一个标签内分五组。
+  - 界面：「在输入栏显示生图胶囊」开关（`show_provider_pill`）。
   - 目录：`output_dir` 与 `cache_dir`，留空使用默认位置。
   - 重试：`retry_on_failure` 开关与 `retry_count`（额外尝试次数，0–10），规则见下一节。
   - 生成：`complexity`（关闭/低/中/高），只对 gpt-image-2.6 生效，规则见「生成复杂度」一节。
   - 配置副本与本机应用：明确区分「导出副本」（仅下载脱敏或完整 JSON 副本，不改动本机生效配置）与「应用到本机」（选择外部 `providers.json` 副本，先预览差异再按合并/替换模式写入本机生效配置；合并模式默认保留现有服务、密钥与工作流，写入前自动备份原文件）。
-- 默认提供商：提供商卡右侧的星标设为默认；拖动只改变回退顺序。开关控制是否在对话输入栏显示生图胶囊。
-- 输入栏胶囊：显示当前默认提供商，点开即可切换。它只写 `default_provider`，与设置页共用同一份配置；
-  `default_provider` 为空或不在 `active_providers` 中时，回退到第一个启用的提供商。
-  切换后下一次生图请求即按新的默认提供商路由；失败结果同样带 `provider`、`provider_model`，
-  不会沿用上一次调用的提供商。没有 DSH 界面的宿主（Codex）不显示胶囊，仍按配置顺序和显式 `provider` 参数工作。
+- 默认提供商：提供商卡右侧的星标设为默认；卡片左侧默认显示拖动手柄，拖动只改变回退顺序。
+- 输入栏胶囊：平铺展示所有已启用提供商下已启用的模型（`提供商 · 模型`），点选即同时写入 `default_provider` 与 `default_model`，与设置页和右侧标注工作台共用同一份配置；
+  `default_provider` / `default_model` 失效时自动回退到第一个已启用提供商的首个已启用模型。
+  切换后下一次生图请求即按新的默认提供商与模型路由；失败结果同样带 `provider`、`provider_model`，
+  不会沿用上一次调用的提供商。没有 DSH 界面的宿主（Codex）不显示胶囊，仍按配置顺序及显式 `provider` / `model` 参数工作。
 
 ### 生成失败重试
 
@@ -195,10 +193,16 @@ does not prove compatibility. This change does not turn an Ark `/api/v3` endpoin
 into an OpenAI-compatible endpoint.
 
 For Seedream 5.5 the default size is the official `2K` tier. Native tiers are
-`1K`, `1.5K`, and `2K`; unsupported higher tiers map down to `2K` with a warning.
-An explicit `WIDTHxHEIGHT` request is validated against total pixel area
-`921600..4624220` and aspect ratio `1:16..16:1`, **without** GPT pixel-multiple
-or edge restrictions. A tier is sent as a tier, not converted into exact pixels;
+`1K`, `1.5K`, and `2K`; unsupported higher tiers map down to `2K` and tiers below
+`1K` map up to `1K`, each with a warning. An explicit `WIDTHxHEIGHT` request is
+validated against the [official size rules](https://docs.volcengine.com/docs/zh/ark/image-generation-api.md):
+total pixel area `921600..8294400` for Seedream 5.5, `921600..4624220` for 5.0 Pro
+and unrecognized endpoint IDs, and aspect ratio `1:16..16:1`, **without** GPT
+pixel-multiple or edge restrictions. An invalid explicit size is reverse-mapped
+before submission instead of failing: a ratio from the official size table maps to
+that table's nearest entry (for example `512x512` → `1024x1024`, `640x360` →
+`1424x800`), and any other ratio is scaled into the legal range; the result carries
+a warning. Zero dimensions are still rejected. A tier is sent as a tier, not converted into exact pixels;
 ratio wording stays in the prompt and the official tier-to-size table is only a
 reference, not an exact output-size guarantee. The transport does not rewrite
 prompts.
