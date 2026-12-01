@@ -71,14 +71,15 @@ If `FMAGE_CONFIG` was used, add one short note that it overrides the default.
   `gpt-image-*` model-ID gates or configurable `model_family`. This does not
   imply GPT-only GIF, SVG, or independent `markup` support. Its image request
   omits nonnative `quality`, `moderation`, `complexity`, and `output_compression`
-  (explicit quality produces an omission warning). Seedream 5.5 defaults to
-  official `2K` and PNG: native tiers are `1K`, `1.5K`, `2K`; unsupported higher
-  tiers map down to `2K` with a note. Exact `WIDTHxHEIGHT` requires total area
+  (explicit quality produces an omission warning). Seedream defaults to `2K` and
+  PNG, and ordinary generation/editing always sends exact `WIDTHxHEIGHT` pixels
+  mapped from the official Ark size table (`1K`, `1.5K`, `2K`; unsupported tiers
+  map into `1K`..`2K` with a note). Exact `WIDTHxHEIGHT` requires total area
   921600..8294400 pixels (Seedream 5.5) or 921600..4624220 (5.0 Pro and opaque IDs)
-  and aspect ratio 1:16..16:1; an invalid size is reverse-mapped to the nearest
-  official size-table entry or scaled into range, with a note. GPT edge and pixel-multiple
-  constraints do not apply. Tier and ratio are not converted to exact dimensions;
-  preserve aspect wording in prompt. Official size tables are reference mappings.
+  and aspect ratio 1:16..16:1; invalid explicit sizes or out-of-range ratios are
+  mapped to legal values before submission with a note. GPT edge and pixel-multiple
+  constraints do not apply. Layer decomposition (`decompose_image`) uses official
+  tiers (`1K`, `1.5K`, `2K`, `auto`).
   Transparent generation requires `background=transparent` and PNG, and the
   returned file must be checked for actual alpha support by the selected relay.
   Sidebar pen/box/text annotations use reference flattening, not GPT `markup`.

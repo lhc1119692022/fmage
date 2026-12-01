@@ -105,6 +105,11 @@ def validate_pixels(width: int, height: int, model: str | None = None) -> str:
 
 
 TABLE_RATIO_TOLERANCE = 0.005
+TIER_TARGET_AREAS = {
+    "1K": 1024 * 1024,
+    "1.5K": 1536 * 1536,
+    "2K": 2048 * 2048,
+}
 
 
 def _table_label(ratio: float) -> str | None:
@@ -137,6 +142,19 @@ def _scaled_pixels(ratio: float, area: int, model: str | None) -> str | None:
             _, _, w, h = min(candidates)
             return f"{w}x{h}"
     return None
+
+
+def size_for_tier_and_aspect(tier: str, ratio: float, label: str | None = None, model: str | None = None) -> str:
+    """Map an official tier (1K/1.5K/2K) and legal aspect ratio to exact WIDTHxHEIGHT pixels."""
+    tier_sizes = SPEC["size_table"][tier]
+    table_label = label if label in tier_sizes else _table_label(ratio)
+    if table_label and table_label in tier_sizes:
+        return tier_sizes[table_label]
+    area = TIER_TARGET_AREAS[tier]
+    pixels = _scaled_pixels(ratio, area, model)
+    if pixels is None:
+        raise ValueError(f"Could not map Seedream tier {tier} and aspect ratio {ratio:.4g} into legal pixels.")
+    return pixels
 
 
 def reverse_map_pixels(width: int, height: int, model: str | None = None) -> tuple[str, list[str]]:
@@ -174,6 +192,15 @@ def reverse_map_pixels(width: int, height: int, model: str | None = None) -> tup
     return mapped, [f"Seedream exact size {width}x{height} is invalid ({reason}); reverse-mapped to {mapped}, {note}."]
 
 
+def _format_aspect_label(width: int, height: int) -> str:
+    for candidate in SPEC["aspect_ratio_labels"]:
+        cw, ch = map(int, candidate.split(":"))
+        if width * ch == height * cw:
+            return candidate
+    fraction = Fraction(width, height)
+    return f"{fraction.numerator}:{fraction.denominator}"
+
+
 def aspect_ratio(value: str) -> tuple[str, float]:
     match = re.fullmatch(r"\s*([0-9]+)\s*[:xX/]\s*([0-9]+)\s*", value)
     if not match or min(int(part) for part in match.groups()) <= 0:
@@ -182,12 +209,22 @@ def aspect_ratio(value: str) -> tuple[str, float]:
     ratio = width / height
     if not 1 / 16 <= ratio <= 16:
         raise ValueError("Seedream aspect ratio must be within 1:16..16:1.")
-    for candidate in SPEC["aspect_ratio_labels"]:
-        cw, ch = map(int, candidate.split(":"))
-        if width * ch == height * cw:
-            return candidate, ratio
-    fraction = Fraction(width, height)
-    return f"{fraction.numerator}:{fraction.denominator}", ratio
+    return _format_aspect_label(width, height), ratio
+
+
+def resolve_aspect_ratio(value: str) -> tuple[str, float, list[str]]:
+    """Parse an aspect ratio, clamping out-of-range ratios to 1:16..16:1 with a note."""
+    match = re.fullmatch(r"\s*([0-9]+)\s*[:xX/]\s*([0-9]+)\s*", value)
+    if not match or min(int(part) for part in match.groups()) <= 0:
+        raise ValueError("Seedream aspect must be a positive WIDTH:HEIGHT ratio.")
+    width, height = map(int, match.groups())
+    limits = SPEC["pixel_constraints"]
+    ratio = width / height
+    if ratio < limits["min_aspect"]:
+        return "1:16", limits["min_aspect"], [f"Seedream aspect {width}:{height} is below 1:16; mapped to 1:16."]
+    if ratio > limits["max_aspect"]:
+        return "16:1", limits["max_aspect"], [f"Seedream aspect {width}:{height} exceeds 16:1; mapped to 16:1."]
+    return _format_aspect_label(width, height), ratio, []
 
 
 KNOWN_ASPECT_PAIRS = {
@@ -243,6 +280,8 @@ def prompt_explicit_aspects(prompt: str) -> list[tuple[str, float]]:
             continue
         if _is_negated(prompt, match.start()):
             continue
+        if PHYSICAL_UNIT_AFTER_SIZE.match(prompt[match.end():]):
+            continue
         clause = _preceding_clause(prompt, match.start())
         is_ratio_token = (
             (width, height) in KNOWN_ASPECT_PAIRS
@@ -269,8 +308,40 @@ def prompt_has_aspect(prompt: str, aspect: str) -> bool:
     return False
 
 
-def resolve_canvas(size=None, aspect=None, resolution=None, decompose=False, prompt="", aspect_user_requested=False, model=None) -> dict:
+PHYSICAL_UNIT_AFTER_SIZE = re.compile(
+    r"^\s*(?:mm|cm|dm|km|m|in|inch|inches|ft|feet|yd|kg|g|ml|l)\b",
+    re.IGNORECASE,
+)
+
+
+def prompt_explicit_pixel_size(prompt: str) -> tuple[int, int] | None:
+    """Return an explicit WIDTHxHEIGHT pixel pair written in prompt, ignoring negated or physical sizes."""
+    for match in PROMPT_RATIO_PATTERN.finditer(prompt):
+        width, sep, height = int(match.group(1)), match.group(2), int(match.group(3))
+        if sep not in "xX\u00d7":
+            continue
+        if min(width, height) < 100 or max(width, height) > 16384:
+            continue
+        if _is_negated(prompt, match.start()):
+            continue
+        if PHYSICAL_UNIT_AFTER_SIZE.match(prompt[match.end():]):
+            continue
+        return width, height
+    return None
+
+
+def resolve_canvas(
+    size=None,
+    aspect=None,
+    resolution=None,
+    decompose=False,
+    prompt="",
+    aspect_user_requested=False,
+    model=None,
+    reference_dimensions: tuple[int, int] | None = None,
+) -> dict:
     size = size.strip() if isinstance(size, str) else size
+    resolution = resolution.strip() if isinstance(resolution, str) else resolution
     exact = re.fullmatch(r"([0-9]+)\s*[xX]\s*([0-9]+)", size or "")
     if exact and (max(map(int, exact.groups())) >= 100 or min(map(int, exact.groups())) == 0):
         if decompose:
@@ -279,40 +350,110 @@ def resolve_canvas(size=None, aspect=None, resolution=None, decompose=False, pro
         warnings = list(mapped)
         if resolution or aspect:
             warnings.append("Exact pixel size takes precedence; resolution/aspect were not sent.")
-        return {"payload": {"size": pixels}, "requested_size": pixels, "requested_resolution": None, "requested_aspect": None, "reference_size": None,
-                "warnings": warnings}
+        return {
+            "payload": {"size": pixels},
+            "requested_size": pixels,
+            "requested_resolution": None,
+            "requested_aspect": None,
+            "reference_size": None,
+            "warnings": warnings,
+        }
     if exact or (size and ":" in size):
-        if aspect and aspect_ratio(size)[0] != aspect_ratio(aspect)[0]:
+        size_label, _, _ = resolve_aspect_ratio(size)
+        if aspect and size_label != resolve_aspect_ratio(aspect)[0]:
             raise ValueError("Conflicting Seedream size and aspect ratios.")
         aspect, size = size, None
-    if decompose and aspect:
-        raise ValueError("Seedream decomposition preserves each layer's own aspect; no aspect override is supported.")
-    tier, warnings = resolution_tier(size if size and size.lower() != "auto" else resolution)
-    if decompose and size and size.lower() == "auto":
-        tier = "auto"
-    fields = {"size": tier}
-    label, reference = None, None
+    if decompose:
+        if aspect:
+            raise ValueError("Seedream decomposition preserves each layer's own aspect; no aspect override is supported.")
+        tier, warnings = resolution_tier(size if size and size.lower() != "auto" else resolution)
+        if size and size.lower() == "auto":
+            tier = "auto"
+        return {
+            "payload": {"size": tier},
+            "requested_size": tier,
+            "requested_resolution": tier,
+            "requested_aspect": None,
+            "reference_size": None,
+            "warnings": warnings,
+        }
+
+    # Ordinary generation and editing always send exact WIDTHxHEIGHT pixel dimensions
+    # mapped from the official Ark Seedream size table (or scaled into legal bounds).
+    prompt_text = prompt or ""
+    if not size:
+        prompt_pixels = prompt_explicit_pixel_size(prompt_text)
+        if prompt_pixels is not None:
+            pixels, mapped = reverse_map_pixels(*prompt_pixels, model=model)
+            return {
+                "payload": {"size": pixels},
+                "requested_size": pixels,
+                "requested_resolution": None,
+                "requested_aspect": None,
+                "reference_size": pixels,
+                "warnings": list(mapped),
+            }
+
+    explicit_size_tier = size if size and size.lower() != "auto" else None
+    explicit_res_tier = resolution if resolution and resolution.lower() != "auto" else None
+    has_explicit_tier = bool(explicit_size_tier or explicit_res_tier)
+    tier, warnings = resolution_tier(explicit_size_tier or explicit_res_tier)
+
+    label: str | None = None
+    ratio: float | None = None
     if aspect:
-        label, expected = aspect_ratio(aspect)
-        reference = SPEC["size_table"][tier].get(label)
-        if not prompt_has_aspect(prompt, label):
-            conflicts = [
-                item_label for item_label, ratio in prompt_explicit_aspects(prompt)
-                if abs(ratio - expected) >= 1e-9
+        label, ratio, aspect_notes = resolve_aspect_ratio(aspect)
+        warnings.extend(aspect_notes)
+        if not aspect_user_requested and not prompt_has_aspect(prompt_text, label):
+            prompt_ratios = [
+                (item_label, item_ratio)
+                for item_label, item_ratio in prompt_explicit_aspects(prompt_text)
+                if abs(item_ratio - ratio) >= 1e-9
             ]
-            if conflicts:
-                raise ValueError(
-                    f"Seedream conveys aspect through the prompt, which specifies {conflicts[0]} instead of {label}: "
-                    f"align the prompt ratio with {label} or supply an explicit pixel size. Prompt was not changed."
+            if prompt_ratios:
+                chosen_label, chosen_ratio = prompt_ratios[-1]
+                warnings.append(
+                    f'Ignored fallback aspect="{aspect}" in favor of prompt ratio {chosen_label}.'
                 )
-            if aspect_user_requested:
-                raise ValueError(
-                    f"Seedream conveys aspect through the prompt: include {label} in the prompt or supply an explicit pixel size. Prompt was not changed."
-                )
-            warnings.append(
-                f'Ignored aspect="{aspect}" because aspect_user_requested was not true and the prompt does not specify an aspect ratio; '
-                f"Seedream conveys aspect through the prompt and will use the {tier} tier default."
-            )
-            label, reference = None, None
-    return {"payload": fields, "requested_size": fields["size"], "requested_resolution": tier, "requested_aspect": label,
-            "reference_size": reference, "warnings": warnings}
+                label, ratio = chosen_label, chosen_ratio
+    else:
+        prompt_ratios = prompt_explicit_aspects(prompt_text)
+        if prompt_ratios:
+            label, ratio = prompt_ratios[-1]
+        elif prompt_has_aspect(prompt_text, "1:1"):
+            label, ratio = "1:1", 1.0
+        elif reference_dimensions and min(reference_dimensions) > 0:
+            rw, rh = reference_dimensions
+            if not has_explicit_tier:
+                try:
+                    pixels = validate_pixels(rw, rh, model)
+                    ref_notes: list[str] = []
+                except ValueError:
+                    pixels, _ = reverse_map_pixels(rw, rh, model=model)
+                    ref_notes = [
+                        f"Reference image size {rw}x{rh} is outside Seedream pixel limits; mapped to {pixels}."
+                    ]
+                ref_label, _, _ = resolve_aspect_ratio(f"{rw}:{rh}")
+                return {
+                    "payload": {"size": pixels},
+                    "requested_size": pixels,
+                    "requested_resolution": None,
+                    "requested_aspect": ref_label,
+                    "reference_size": pixels,
+                    "warnings": warnings + ref_notes,
+                }
+            label, ratio, ref_aspect_notes = resolve_aspect_ratio(f"{rw}:{rh}")
+            warnings.extend(ref_aspect_notes)
+
+    if label is None or ratio is None:
+        label, ratio = "1:1", 1.0
+
+    pixels = size_for_tier_and_aspect(tier, ratio, label=label, model=model)
+    return {
+        "payload": {"size": pixels},
+        "requested_size": pixels,
+        "requested_resolution": tier,
+        "requested_aspect": label,
+        "reference_size": pixels,
+        "warnings": warnings,
+    }

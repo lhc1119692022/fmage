@@ -724,13 +724,21 @@ def selected_resolution(args: argparse.Namespace) -> tuple[str, list[str]]:
 
 
 def resolve_size(args: argparse.Namespace, image_paths: list[Path], primary_index: int = 0) -> tuple[str, list[str]]:
-    # Tiers are model-selected canvases. The official reference table is not a
-    # guarantee of exact pixels; explicit WxH is validated without GPT padding.
+    # Always send exact WIDTHxHEIGHT pixels mapped from the official Ark Seedream
+    # size table (or scaled into legal pixel/aspect bounds), without GPT padding.
+    reference_dimensions = (
+        image_dimensions(image_paths[primary_index])
+        if image_paths and 0 <= primary_index < len(image_paths)
+        else None
+    )
     canvas = resolve_canvas(
-        size=args.size, aspect=args.aspect, resolution=args.resolution,
+        size=args.size,
+        aspect=args.aspect,
+        resolution=args.resolution,
         prompt=read_prompt(args),
         aspect_user_requested=getattr(args, "aspect_user_requested", False),
         model=getattr(args, "model", None),
+        reference_dimensions=reference_dimensions,
     )
     return canvas["payload"]["size"], canvas["warnings"]
 

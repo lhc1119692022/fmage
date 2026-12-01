@@ -192,20 +192,26 @@ until their request/response contract is explicitly verified; a `/v1` URL alone
 does not prove compatibility. This change does not turn an Ark `/api/v3` endpoint
 into an OpenAI-compatible endpoint.
 
-For Seedream 5.5 the default size is the official `2K` tier. Native tiers are
-`1K`, `1.5K`, and `2K`; unsupported higher tiers map down to `2K` and tiers below
-`1K` map up to `1K`, each with a warning. An explicit `WIDTHxHEIGHT` request is
-validated against the [official size rules](https://docs.volcengine.com/docs/zh/ark/image-generation-api.md):
-total pixel area `921600..8294400` for Seedream 5.5, `921600..4624220` for 5.0 Pro
-and unrecognized endpoint IDs, and aspect ratio `1:16..16:1`, **without** GPT
+For Seedream generation and editing, the transport always sends exact
+`WIDTHxHEIGHT` pixel dimensions derived from the [official size rules and size table](https://docs.volcengine.com/docs/zh/ark/image-generation-api.md)
+rather than bare tier strings such as `"2K"`. Native tiers are `1K`, `1.5K`, and
+`2K` (default `2K`); unsupported higher tiers map down to `2K` and tiers below
+`1K` map up to `1K`, each with a warning. Combined with the requested `aspect`
+(or a ratio stated in the prompt, the primary reference image's shape on edits,
+or `1:1` by default), standard ratios resolve directly to the official table
+(for example `2K` + `1:1` → `2048x2048`, `2K` + `3:4` → `1776x2368`, `2K` +
+`16:9` → `2816x1584`), while other ratios scale proportionally to the tier's
+target pixel area (ratios outside `1:16..16:1` are clamped with a warning). An
+explicit `WIDTHxHEIGHT` request is validated against total pixel area
+`921600..8294400` for Seedream 5.5, `921600..4624220` for 5.0 Pro and
+unrecognized endpoint IDs, and aspect ratio `1:16..16:1`, **without** GPT
 pixel-multiple or edge restrictions. An invalid explicit size is reverse-mapped
 before submission instead of failing: a ratio from the official size table maps to
 that table's nearest entry (for example `512x512` → `1024x1024`, `640x360` →
 `1424x800`), and any other ratio is scaled into the legal range; the result carries
-a warning. Zero dimensions are still rejected. A tier is sent as a tier, not converted into exact pixels;
-ratio wording stays in the prompt and the official tier-to-size table is only a
-reference, not an exact output-size guarantee. The transport does not rewrite
-prompts.
+a warning. Zero dimensions are still rejected. Layer decomposition (`decompose_image`)
+continues to use official tiers (`1K`, `1.5K`, `2K`, `auto`). The transport does
+not rewrite prompts.
 
 `quality`, `moderation`, `complexity`, and `output_compression` are not native
 Seedream request fields and are omitted. Explicit `quality` requests receive an

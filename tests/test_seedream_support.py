@@ -79,7 +79,7 @@ class TransportTests(unittest.TestCase):
                 args = self.args(root, platform)
                 payload, canvas, _ = transport.build_payload(args)
                 bodies.append(payload)
-                self.assertEqual(payload['size'], '2K')
+                self.assertEqual(payload['size'], '2816x1584')
                 self.assertEqual(payload['output_format'], 'png')
                 self.assertFalse(payload['watermark'])
                 self.assertEqual(payload['background'], 'opaque')

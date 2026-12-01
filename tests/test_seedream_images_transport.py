@@ -17,21 +17,21 @@ class SeedreamImagesContractTests(unittest.TestCase):
             '--prompt', 'A red teapot, 16:9 composition.', '--dry-run', *extra,
         ])
 
-    def test_default_is_model_selected_2k_and_no_gpt_controls(self):
+    def test_default_resolves_prompt_ratio_to_official_2k_pixels_and_no_gpt_controls(self):
         result = sync.run_generate(self.args())
         self.assertEqual(result['endpoint'], 'https://example.invalid/v1/images/generations')
         self.assertEqual(result['request'], {
             'model': 'seedream-5.5', 'prompt': 'A red teapot, 16:9 composition.',
-            'size': '2K', 'background': 'opaque', 'output_format': 'png',
+            'size': '2816x1584', 'background': 'opaque', 'output_format': 'png',
         })
 
-    def test_tier_is_not_converted_to_reference_pixels(self):
-        for tier in ['1K', '1.5K', '2K']:
+    def test_tier_plus_aspect_resolves_to_official_table_pixels(self):
+        for tier, expected in [('1K', '1424x800'), ('1.5K', '2048x1152'), ('2K', '2816x1584')]:
             result = sync.run_generate(self.args(sync, '--resolution', tier, '--aspect', '16:9'))
-            self.assertEqual(result['request']['size'], tier)
+            self.assertEqual(result['request']['size'], expected)
             self.assertEqual(result['request']['prompt'], 'A red teapot, 16:9 composition.')
         result = sync.run_generate(self.args(sync, '--resolution', '4k'))
-        self.assertEqual(result['request']['size'], '2K')
+        self.assertEqual(result['request']['size'], '2816x1584')
         self.assertTrue(any('Mapped' in n for n in result['notes']))
 
     def test_exact_pixels_are_preserved_without_gpt_rounding(self):
@@ -88,29 +88,44 @@ class SeedreamImagesContractTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     asynchronous.submission_endpoint(base, 'generate')
 
-    def test_aspect_must_already_be_in_prompt(self):
-        with self.assertRaisesRegex(ValueError, 'Prompt was not changed'):
-            sync.run_generate(self.args(sync, '--aspect', '9:16'))
-
-    def test_non_user_requested_aspect_omission_is_ignored_without_rewriting_prompt(self):
+    def test_aspect_maps_to_official_pixels_without_rewriting_prompt(self):
         for module in (sync, asynchronous):
             with self.subTest(module=module.__name__):
                 plain = module.build_parser().parse_args([
                     'generate', '--model', 'seedream-5.5', '--base-url', 'https://example.invalid/v1',
-                    '--prompt', 'A cute kitten on sunny grass.', '--aspect', '1:1', '--dry-run',
+                    '--prompt', 'A cute kitten on sunny grass.', '--aspect', '3:4', '--dry-run',
                 ])
                 result = module.run_generate(plain)
-                self.assertEqual(result['request']['size'], '2K')
+                self.assertEqual(result['request']['size'], '1776x2368')
                 self.assertEqual(result['request']['prompt'], 'A cute kitten on sunny grass.')
-                self.assertTrue(any('Ignored aspect="1:1"' in note for note in result['notes']))
+                self.assertEqual(result['notes'], [])
 
                 explicit = module.build_parser().parse_args([
                     'generate', '--model', 'seedream-5.5', '--base-url', 'https://example.invalid/v1',
                     '--prompt', 'A cute kitten on sunny grass.', '--aspect', '1:1',
                     '--aspect-user-requested', '--dry-run',
                 ])
-                with self.assertRaisesRegex(ValueError, 'Prompt was not changed'):
-                    module.run_generate(explicit)
+                explicit_result = module.run_generate(explicit)
+                self.assertEqual(explicit_result['request']['size'], '2048x2048')
+                self.assertEqual(explicit_result['notes'], [])
+
+                # Fallback aspect conflicting with explicit prompt ratio yields to prompt ratio.
+                conflict = module.build_parser().parse_args([
+                    'generate', '--model', 'seedream-5.5', '--base-url', 'https://example.invalid/v1',
+                    '--prompt', 'A red teapot, 16:9 composition.', '--aspect', '9:16', '--dry-run',
+                ])
+                conflict_result = module.run_generate(conflict)
+                self.assertEqual(conflict_result['request']['size'], '2816x1584')
+                self.assertTrue(any('in favor of prompt ratio 16:9' in n for n in conflict_result['notes']))
+
+                # Explicit user-requested aspect overrides prompt wording.
+                override = module.build_parser().parse_args([
+                    'generate', '--model', 'seedream-5.5', '--base-url', 'https://example.invalid/v1',
+                    '--prompt', 'A red teapot, 16:9 composition.', '--aspect', '9:16',
+                    '--aspect-user-requested', '--dry-run',
+                ])
+                override_result = module.run_generate(override)
+                self.assertEqual(override_result['request']['size'], '1584x2816')
 
                 square = module.build_parser().parse_args([
                     'generate', '--model', 'seedream-5.5', '--base-url', 'https://example.invalid/v1',
@@ -118,7 +133,7 @@ class SeedreamImagesContractTests(unittest.TestCase):
                     '--aspect-user-requested', '--dry-run',
                 ])
                 square_result = module.run_generate(square)
-                self.assertEqual(square_result['request']['size'], '2K')
+                self.assertEqual(square_result['request']['size'], '2048x2048')
                 self.assertEqual(square_result['notes'], [])
 
 

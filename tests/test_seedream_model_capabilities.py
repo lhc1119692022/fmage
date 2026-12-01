@@ -53,15 +53,24 @@ class SeedreamIdentityTests(unittest.TestCase):
 
 class SeedreamCanvasTests(unittest.TestCase):
     def test_default_downward_tiers_and_exact_pixels(self):
-        for requested, expected in ((None, '2K'), ('1K', '1K'), ('1.5K', '1.5K'), ('4K', '2K'),
-                                    ('1.7K', '1.5K'), ('2048px', '2K')):
+        for requested, expected_tier, expected_size in (
+            (None, '2K', '2048x2048'),
+            ('1K', '1K', '1024x1024'),
+            ('1.5K', '1.5K', '1536x1536'),
+            ('4K', '2K', '2048x2048'),
+            ('1.7K', '1.5K', '1536x1536'),
+            ('2048px', '2K', '2048x2048'),
+        ):
             with self.subTest(requested=requested):
-                self.assertEqual(models.resolve_canvas(resolution=requested)['payload'], {'size': expected})
+                canvas = models.resolve_canvas(resolution=requested)
+                self.assertEqual(canvas['payload'], {'size': expected_size})
+                self.assertEqual(canvas['requested_resolution'], expected_tier)
         for value in ('0K', 'garbage'):
             with self.assertRaises(ValueError):
                 models.resolve_canvas(resolution=value)
         below = models.resolve_canvas(resolution='512px')
-        self.assertEqual(below['payload'], {'size': '1K'})
+        self.assertEqual(below['payload'], {'size': '1024x1024'})
+        self.assertEqual(below['requested_resolution'], '1K')
         self.assertTrue(any('up to 1K' in item for item in below['warnings']))
         self.assertEqual(models.resolve_canvas(size='1920x1080', resolution='4K', aspect='1:1')['payload'], {'size': '1920x1080'})
         with self.assertRaises(ValueError):
@@ -96,60 +105,68 @@ class SeedreamCanvasTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             models.resolve_canvas(size='512x512', decompose=True)
 
-    def test_aspect_is_prompt_only_on_both_roots(self):
-        for name in models.TRANSPORTS:
-            with self.subTest(transport=name):
-                canvas = models.resolve_canvas(aspect='16:9', resolution='4K', prompt='Original composition 16:9.')
-                self.assertEqual(canvas['payload'], {'size': '2K'})
-                self.assertEqual(canvas['reference_size'], '2816x1584')
-                with self.assertRaises(ValueError):
-                    models.resolve_canvas(aspect='16:9', prompt='Original portrait 9:16.')
-                self.assertEqual(models.resolve_canvas(size='1920x1080', aspect='16:9')['payload'], {'size': '1920x1080'})
+    def test_tier_plus_aspect_maps_to_official_table_pixels_and_decompose_stays_tier_only(self):
+        for tier, rows in models.SPEC['size_table'].items():
+            for ratio_label, expected_pixels in rows.items():
+                with self.subTest(tier=tier, aspect=ratio_label):
+                    canvas = models.resolve_canvas(aspect=ratio_label, resolution=tier, prompt='A cute kitten.')
+                    self.assertEqual(canvas['payload'], {'size': expected_pixels})
+                    self.assertEqual(canvas['reference_size'], expected_pixels)
+                    self.assertEqual(canvas['warnings'], [])
+        # Non-table ratio scales cleanly into legal bounds at the tier area.
+        wide = models.resolve_canvas(aspect='2:1', resolution='2K', prompt='A cute kitten.')
+        self.assertEqual(wide['payload']['size'], '2896x1448')
+        self.assertEqual(wide['warnings'], [])
+        # Out-of-range aspect clamps to 16:1 / 1:16 with a note instead of raising.
+        clamped = models.resolve_canvas(aspect='20:1', resolution='2K', prompt='Panorama.')
+        self.assertEqual(clamped['payload']['size'], '8192x512')
+        self.assertEqual(clamped['requested_aspect'], '16:1')
+        self.assertTrue(any('mapped to 16:1' in item for item in clamped['warnings']))
+        # Decomposition still accepts tiers/auto only.
         with self.assertRaises(ValueError):
             models.resolve_canvas(decompose=True, size='1024x1024')
         self.assertEqual(models.resolve_canvas(decompose=True, size='auto')['payload'], {'size': 'auto'})
+        self.assertEqual(models.resolve_canvas(decompose=True)['payload'], {'size': '2K'})
 
-    def test_aspect_user_requested_omission_conflict_and_semantic_square(self):
-        # Model-chosen aspect without a prompt ratio is ignored with a warning and keeps 2K.
-        ignored = models.resolve_canvas(aspect='1:1', prompt='A cute kitten on sunny grass.')
-        self.assertEqual(ignored['payload'], {'size': '2K'})
-        self.assertIsNone(ignored['requested_aspect'])
-        self.assertIsNone(ignored['reference_size'])
-        self.assertTrue(any('Ignored aspect="1:1"' in item for item in ignored['warnings']))
-
-        # Explicit user-requested aspect without prompt wording is still rejected.
-        with self.assertRaisesRegex(ValueError, 'Prompt was not changed'):
-            models.resolve_canvas(aspect='1:1', prompt='A cute kitten on sunny grass.', aspect_user_requested=True)
-
-        # Prompt ratio conflict is always rejected, even when aspect_user_requested is false.
-        with self.assertRaisesRegex(ValueError, '9:16 instead of 16:9.*Prompt was not changed'):
-            models.resolve_canvas(aspect='16:9', prompt='Original portrait 9:16.', aspect_user_requested=False)
-
-        # Unambiguous square wording satisfies 1:1 even when explicitly requested.
-        for square_prompt in ('一只可爱的小猫，正方形构图', '方图小猫照片', 'Square composition of a kitten', 'A cute kitten, square.'):
-            with self.subTest(prompt=square_prompt):
-                canvas = models.resolve_canvas(aspect='1:1', prompt=square_prompt, aspect_user_requested=True)
-                self.assertEqual(canvas['payload'], {'size': '2K'})
-                self.assertEqual(canvas['requested_aspect'], '1:1')
-                self.assertEqual(canvas['reference_size'], '2048x2048')
+    def test_aspect_prompt_precedence_and_reference_dimensions(self):
+        # Structured aspect maps directly to official pixels even when prompt omits ratio wording.
+        for user_req in (False, True):
+            with self.subTest(user_req=user_req):
+                canvas = models.resolve_canvas(aspect='3:4', prompt='A cute kitten on sunny grass.', aspect_user_requested=user_req)
+                self.assertEqual(canvas['payload'], {'size': '1776x2368'})
+                self.assertEqual(canvas['requested_aspect'], '3:4')
                 self.assertEqual(canvas['warnings'], [])
 
-        # Place names, negated square, and ambiguous orientation words do not satisfy an explicit aspect.
-        for non_matching in (
-            ('1:1', 'A cat in Times Square.'),
-            ('1:1', 'A cat in the town square.'),
-            ('1:1', '不要正方形，一只可爱的小猫'),
-            ('16:9', '一只可爱的小猫，横屏构图'),
-        ):
-            with self.subTest(case=non_matching), self.assertRaises(ValueError):
-                models.resolve_canvas(aspect=non_matching[0], prompt=non_matching[1], aspect_user_requested=True)
+        # Non-user-requested fallback aspect yields to an explicit conflicting ratio in prompt with a note.
+        fallback_conflict = models.resolve_canvas(aspect='16:9', prompt='Original portrait 9:16.', aspect_user_requested=False)
+        self.assertEqual(fallback_conflict['payload'], {'size': '1584x2816'})
+        self.assertEqual(fallback_conflict['requested_aspect'], '9:16')
+        self.assertTrue(any('in favor of prompt ratio 9:16' in item for item in fallback_conflict['warnings']))
 
-        # Timestamps and negated ratios are not mistaken for conflicting prompt ratios.
-        for safe_prompt in ('A clock showing 3:30 on a wall.', '不要9:16，一只可爱的小猫'):
-            with self.subTest(safe_prompt=safe_prompt):
-                canvas = models.resolve_canvas(aspect='1:1', prompt=safe_prompt, aspect_user_requested=False)
-                self.assertEqual(canvas['payload'], {'size': '2K'})
-                self.assertTrue(any('Ignored aspect="1:1"' in item for item in canvas['warnings']))
+        # Explicit user-requested aspect wins over prompt ratio text.
+        explicit_override = models.resolve_canvas(aspect='16:9', prompt='Original portrait 9:16.', aspect_user_requested=True)
+        self.assertEqual(explicit_override['payload'], {'size': '2816x1584'})
+        self.assertEqual(explicit_override['requested_aspect'], '16:9')
+        self.assertEqual(explicit_override['warnings'], [])
+
+        # Prompt ratio & pixel extraction when aspect is omitted.
+        self.assertEqual(models.resolve_canvas(prompt='A red teapot, 16:9 composition.')['payload'], {'size': '2816x1584'})
+        self.assertEqual(models.resolve_canvas(prompt='输出 1920x1080 的海报')['payload'], {'size': '1920x1080'})
+        # Physical units and timestamps are ignored as sizes/ratios.
+        self.assertEqual(models.resolve_canvas(prompt='A 200x300 cm wooden table with a clock at 3:30.')['payload'], {'size': '2048x2048'})
+        # Unambiguous square wording resolves to 1:1.
+        for square_prompt in ('一只可爱的小猫，正方形构图', '方图小猫照片', 'Square composition of a kitten', 'A cute kitten, square.'):
+            with self.subTest(prompt=square_prompt):
+                canvas = models.resolve_canvas(prompt=square_prompt)
+                self.assertEqual(canvas['payload'], {'size': '2048x2048'})
+                self.assertEqual(canvas['requested_aspect'], '1:1')
+        # Reference image dimensions on edit preserve legal pixels or map out-of-range sizes.
+        self.assertEqual(models.resolve_canvas(prompt='Edit lighting.', reference_dimensions=(1920, 1080))['payload'], {'size': '1920x1080'})
+        small_ref = models.resolve_canvas(prompt='Edit lighting.', reference_dimensions=(800, 600))
+        self.assertEqual(small_ref['payload'], {'size': '1152x864'})
+        self.assertTrue(any('Reference image size 800x600' in item for item in small_ref['warnings']))
+        tiered_ref = models.resolve_canvas(prompt='Edit lighting.', resolution='1K', reference_dimensions=(1920, 1080))
+        self.assertEqual(tiered_ref['payload'], {'size': '1424x800'})
 
 
 class SeedreamPayloadPreservationTests(unittest.TestCase):
@@ -168,7 +185,7 @@ class SeedreamPayloadPreservationTests(unittest.TestCase):
                     self.assertEqual(payload['prompt'], prompt)
                     self.assertEqual(vars(args), before)
                     self.assertEqual(capability['canonical_model'], family)
-                    self.assertEqual(payload['size'], '2K')
+                    self.assertEqual(payload['size'], '2816x1584')
                     self.assertNotIn('resolution', payload)
                     self.assertEqual(canvas['reference_size'], '2816x1584')
 

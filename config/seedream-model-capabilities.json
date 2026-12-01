@@ -27,7 +27,7 @@
   "reference_constraints": {"max_bytes": 31457280, "max_pixels": 36000000, "min_edge": 15, "decomposition_min_pixels": 262144, "formats": ["jpeg", "png", "webp", "bmp", "tiff", "gif", "heic", "heif"]},
   "aspect_ratio_labels": ["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9", "2:1", "1:2"],
   "size_table_source": "https://docs.volcengine.com/docs/zh/ark/image-generation-api.md",
-  "size_table_note": "Official Seedream 5.5 / 5.0 Pro reference values from the image generation API size table; not exact automatic-tier output guarantees. Never convert a tier plus aspect to exact pixels implicitly. Invalid explicit sizes are reverse-mapped to the nearest table entry with the same ratio, or scaled into the model's pixel range.",
+  "size_table_note": "Official Seedream 5.5 / 5.0 Pro size table from the Ark image generation API. Ordinary generation and editing always resolve tier plus aspect to exact WIDTHxHEIGHT pixels (using this table for standard ratios and proportional scaling within the model's legal pixel/aspect bounds for other ratios). Invalid explicit sizes, ratios, and tiers are mapped into legal values before submission. Layer decomposition (decompose) uses tiers only (1K, 1.5K, 2K, auto).",
   "size_table": {
     "1K": {"1:1": "1024x1024", "4:3": "1152x864", "3:4": "864x1152", "16:9": "1424x800", "9:16": "800x1424", "3:2": "1248x832", "2:3": "832x1248", "21:9": "1568x672"},
     "1.5K": {"1:1": "1536x1536", "4:3": "1792x1344", "3:4": "1344x1792", "16:9": "2048x1152", "9:16": "1152x2048", "3:2": "1872x1248", "2:3": "1248x1872", "21:9": "2352x1008"},

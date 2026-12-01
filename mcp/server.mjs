@@ -3993,17 +3993,17 @@ function commonProperties(editing = false) {
     aspect: {
       type: "string",
       description:
-        "Aspect ratio, such as 1:1, 3:4, or 16:9. Set aspect_user_requested=true only when the user explicitly requested a ratio. Seedream conveys aspect through the prompt, so include the ratio wording in prompt whenever you pass aspect during expansion. For Midjourney keep the ratio in prompt (such as --ar 16:9) and omit this field.",
+        "Aspect ratio, such as 1:1, 3:4, or 16:9. Set aspect_user_requested=true only when the user explicitly requested a ratio. Seedream resolves tier + aspect to exact WIDTHxHEIGHT pixels from the official size table (clamping out-of-range ratios to 1:16..16:1). For Midjourney keep the ratio in prompt (such as --ar 16:9) and omit this field.",
     },
     aspect_user_requested: {
       type: "boolean",
       description:
-        "True only when the user explicitly requested an aspect ratio. Omit or leave false for model-chosen framing; prompt-only transports (Seedream/Midjourney) ignore non-user-requested aspect when the prompt has no conflicting ratio.",
+        "True only when the user explicitly requested an aspect ratio. Omit or leave false for model-chosen framing; prompt-only transports (Midjourney) ignore non-user-requested aspect, while Seedream prefers an explicit prompt ratio over a conflicting fallback aspect.",
     },
     resolution: {
       type: "string",
       description:
-        "Explicit delivery tier, such as 512px, 1k, 1.5k, 2k, 3k, or 4k. Keep visual wording such as 8K超高分辨率 or 8K画质 in prompt; do not map it here. Set resolution_user_requested=true for this field. Banana models validate supported tiers. Seedream defaults to 2K and maps unsupported tiers downward to 1K/1.5K/2K; explicit pixel size wins. Midjourney has no resolution tiers; omit this field.",
+        "Explicit delivery tier, such as 512px, 1k, 1.5k, 2k, 3k, or 4k. Keep visual wording such as 8K超高分辨率 or 8K画质 in prompt; do not map it here. Set resolution_user_requested=true for this field. Banana models validate supported tiers. Seedream defaults to 2K and resolves 1K/1.5K/2K (mapping unsupported tiers into 1K..2K) plus aspect to exact WIDTHxHEIGHT pixels from the official size table; explicit pixel size wins. Midjourney has no resolution tiers; omit this field.",
     },
     resolution_user_requested: {
       type: "boolean",

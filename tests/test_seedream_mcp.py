@@ -43,7 +43,7 @@ class SeedreamMcpTests(unittest.TestCase):
             result = self.call(config, "generate_image", {"prompt": "simple product photo", "dry_run": True, "verbose": True})
             request = result["request"]
             self.assertEqual(result["endpoint"], "https://example.invalid/v1/images/generations")
-            self.assertEqual(request["size"], "2K")
+            self.assertEqual(request["size"], "2048x2048")
             self.assertEqual(request["background"], "opaque")
             self.assertEqual(request["output_format"], "png")
             for unsupported in ("quality", "moderation", "complexity", "output_compression"):
@@ -86,7 +86,7 @@ class SeedreamMcpTests(unittest.TestCase):
             self.assertIsNone(status["complexity"]["applied"])
             result = self.call(config, "generate_image", {"prompt": "image", "dry_run": True, "verbose": True})
             self.assertIn("/v1/images/generations?async=true", result["endpoint"])
-            self.assertEqual(result["request"]["size"], "2K")
+            self.assertEqual(result["request"]["size"], "2048x2048")
             self.assertTrue(result["remote_async"]["enabled"])
             for unsupported in ("quality", "moderation", "complexity", "output_compression"):
                 self.assertNotIn(unsupported, result["request"])
@@ -114,26 +114,29 @@ class SeedreamMcpTests(unittest.TestCase):
             for async_mode in (False, True):
                 config = self.config(root, async_mode=async_mode)
                 with self.subTest(async_mode=async_mode):
-                    # Non-user-requested framing aspect without prompt ratio succeeds at 2K with a note.
+                    # Non-user-requested framing aspect resolves to official 2K pixel size.
                     fallback = self.call(config, "generate_image", {
                         "prompt": "A cute kitten on sunny grass.",
-                        "aspect": "1:1",
+                        "aspect": "3:4",
                         "dry_run": True,
                         "verbose": True,
                     })
-                    self.assertEqual(fallback["request"]["size"], "2K")
+                    self.assertEqual(fallback["request"]["size"], "1776x2368")
                     self.assertEqual(fallback["request"]["prompt"], "A cute kitten on sunny grass.")
-                    self.assertTrue(any('Ignored aspect="1:1"' in note for note in fallback.get("notes", [])))
+                    self.assertEqual(fallback.get("notes", []), [])
 
-                    # Explicit user-requested aspect missing from prompt is rejected.
-                    self.call(config, "generate_image", {
+                    # Explicit user-requested aspect also resolves directly to official pixels.
+                    explicit = self.call(config, "generate_image", {
                         "prompt": "A cute kitten on sunny grass.",
                         "aspect": "1:1",
                         "aspect_user_requested": True,
                         "dry_run": True,
-                    }, expect_error=True)
+                        "verbose": True,
+                    })
+                    self.assertEqual(explicit["request"]["size"], "2048x2048")
+                    self.assertEqual(explicit.get("notes", []), [])
 
-                    # Unambiguous square wording satisfies explicit 1:1 without rewriting prompt.
+                    # Unambiguous square wording resolves cleanly to 2048x2048.
                     square = self.call(config, "generate_image", {
                         "prompt": "一只可爱的小猫，正方形构图",
                         "aspect": "1:1",
@@ -141,15 +144,29 @@ class SeedreamMcpTests(unittest.TestCase):
                         "dry_run": True,
                         "verbose": True,
                     })
-                    self.assertEqual(square["request"]["size"], "2K")
+                    self.assertEqual(square["request"]["size"], "2048x2048")
                     self.assertEqual(square.get("notes", []), [])
 
-                    # True prompt-vs-aspect conflict is always rejected.
-                    self.call(config, "generate_image", {
+                    # Fallback aspect conflicting with explicit prompt ratio honors the prompt ratio.
+                    prompt_wins = self.call(config, "generate_image", {
                         "prompt": "A cute kitten, 9:16 portrait.",
                         "aspect": "16:9",
                         "dry_run": True,
-                    }, expect_error=True)
+                        "verbose": True,
+                    })
+                    self.assertEqual(prompt_wins["request"]["size"], "1584x2816")
+                    self.assertTrue(any("in favor of prompt ratio 9:16" in n for n in prompt_wins.get("notes", [])))
+
+                    # Out-of-range aspect clamps cleanly instead of failing.
+                    clamped = self.call(config, "generate_image", {
+                        "prompt": "Wide panorama.",
+                        "aspect": "20:1",
+                        "aspect_user_requested": True,
+                        "dry_run": True,
+                        "verbose": True,
+                    })
+                    self.assertEqual(clamped["request"]["size"], "8192x512")
+                    self.assertTrue(any("mapped to 16:1" in n for n in clamped.get("notes", [])))
 
 
 if __name__ == "__main__":
