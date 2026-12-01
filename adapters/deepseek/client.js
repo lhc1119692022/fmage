@@ -83,7 +83,14 @@ window.__ModuleLoader__.load({
 .fmg-inline-transport{flex:0 1 210px}
 .fmg-inline>label{flex:none;color:var(--dsw-alias-label-secondary);font-size:12px}
 .fmg-inline>input,.fmg-inline>select{flex:1;min-width:0}
-.fmg-model-controls{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}
+.fmg-model-bar{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
+.fmg-model-toggles{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap}
+.fmg-toggle-item{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.fmg-toggle-note{color:var(--dsw-alias-label-tertiary)}
+.fmg-model-actions{display:flex;align-items:center;gap:4px;margin-left:auto}
+.fmg-default-badge{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 10px;border-radius:999px;font-size:12px;color:var(--dsw-alias-state-business-primary,#4f6ef7);border:.5px solid currentColor}
+.fmg-default-badge svg{width:13px;height:13px;fill:currentColor}
+.fmg-danger-text{color:var(--dsw-alias-state-danger-primary,#d33)}
 .fmg-stream-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dsw-alias-label-secondary)}
 .fmg-stream-toggle[data-disabled=true]{opacity:.55}
 .fmg-model{font:inherit;font-size:12px;padding:3px 9px;border-radius:999px;border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -253,8 +260,8 @@ window.__ModuleLoader__.load({
       complexityHint: '仅对 gpt-image-2.6 系列模型生效，生成与编辑都会发送；2.5 及更早模型永不发送。False 表示不发送，由官方默认按 high 处理。',
       add: '添加提供商', addWorkflow: '添加工作流', addModel: '添加模型', removeModel: '移除模型',
       modelsSection: '模型列表', modelCount: '{count} 个模型', enableModel: '启用模型 {model}',
-      setDefaultModel: '设为默认模型', defaultModel: '当前默认',
-      stream: '流式响应 (stream=true)', streamShort: '流式',
+      setDefaultModel: '设为默认', defaultModel: '默认模型',
+      stream: '流式响应 (stream=true)', streamShort: '流式输出 (stream)', streamUnsupported: '不支持', enabledShort: '启用',
       streamHint: '同步模式下发送 stream=true 以接收 SSE 心跳，防止网关静默断流',
       streamBlockedMidjourney: 'Midjourney 固定走异步模式，不支持 stream=true',
       streamBlockedAsync: '该模型已开启 async_mode，与 stream=true 互斥',
@@ -345,8 +352,8 @@ window.__ModuleLoader__.load({
       complexityHint: 'Applies only to gpt-image-2.6 series models, on both generation and edits; never sent to 2.5 or earlier. False omits the field, so the API default (high) applies.',
       add: 'Add provider', addWorkflow: 'Add workflow', addModel: 'Add model', removeModel: 'Remove model',
       modelsSection: 'Models', modelCount: '{count} models', enableModel: 'Enable model {model}',
-      setDefaultModel: 'Make default model', defaultModel: 'Default',
-      stream: 'Stream (stream=true)', streamShort: 'Stream',
+      setDefaultModel: 'Set as default', defaultModel: 'Default model',
+      stream: 'Stream (stream=true)', streamShort: 'Streaming (stream)', streamUnsupported: 'not supported', enabledShort: 'Enabled',
       streamHint: 'Send stream=true in sync mode to receive SSE heartbeats and avoid idle gateway timeouts',
       streamBlockedMidjourney: 'Midjourney is always asynchronous and does not support stream=true',
       streamBlockedAsync: 'async_mode is enabled for this model and cannot be combined with stream=true',
@@ -788,7 +795,9 @@ window.__ModuleLoader__.load({
               : isAsync ? t('streamBlockedAsync')
                 : `${t('stream')}: ${t('streamHint')}`;
             const modelIsDefault = isDefault && (m.id === defaultModelId || (!defaultModelId && idx === 0));
-            // One line per model: inline labels, inputs, then stream, default, enable and remove.
+            const multi = modelRows.length > 1;
+            // Line 1 holds what the model is; line 2 holds labelled switches on the
+            // left and text actions on the right, so every control says what it does.
             return h('div', { key: m.id, className: 'fmg-model-row', 'data-off': String(!m.enabled) },
               h('div', { className: 'fmg-model-line' },
                 h('span', { className: 'fmg-inline' },
@@ -802,32 +811,37 @@ window.__ModuleLoader__.load({
                   h(Select, {
                     id: mf('transport'), value: m.transport, options: transports, retired: true,
                     onChange: transport => updateModel(m.id, { transport }),
-                  })),
-                h('span', { className: 'fmg-model-controls' },
-                  h('span', { className: 'fmg-stream-toggle', 'data-disabled': String(streamDisabled), title: streamTitle },
+                  }))),
+              h('div', { className: 'fmg-model-bar' },
+                h('span', { className: 'fmg-model-toggles' },
+                  multi
+                    ? h('span', { className: 'fmg-toggle-item' },
+                      h(Switch, {
+                        checked: m.enabled !== false,
+                        label: t('enableModel', { model: m.model || `#${idx + 1}` }),
+                        onChange: enabled => updateModel(m.id, { enabled }),
+                      }),
+                      h('span', null, t('enabledShort')))
+                    : null,
+                  h('span', { className: 'fmg-toggle-item fmg-stream-toggle', 'data-disabled': String(streamDisabled), title: streamTitle },
                     h(Switch, {
                       checked: !streamDisabled && m.stream === true,
                       disabled: streamDisabled,
                       label: `${m.model || row.name || '?'} ${t('stream')}`,
                       onChange: stream => { if (!streamDisabled) updateModel(m.id, { stream }); },
                     }),
-                    h('span', null, t('streamShort'))),
-                  h(IconButton, {
-                    label: t(modelIsDefault ? 'defaultModel' : 'setDefaultModel'),
-                    path: ICON.star,
-                    onClick: () => onDefaultModel && onDefaultModel(m.id),
-                    disabled: !row.enabled || !m.enabled || modelIsDefault,
-                    className: modelIsDefault ? 'fmg-star-on' : undefined,
-                  }),
-                  modelRows.length > 1
-                    ? h(Switch, {
-                      checked: m.enabled !== false,
-                      label: t('enableModel', { model: m.model || `#${idx + 1}` }),
-                      onChange: enabled => updateModel(m.id, { enabled }),
-                    })
-                    : null,
-                  modelRows.length > 1
-                    ? h(IconButton, { label: t('removeModel'), path: ICON.trash, onClick: () => removeModelRow(m.id) })
+                    h('span', null, t('streamShort')),
+                    streamDisabled ? h('span', { className: 'fmg-toggle-note' }, t('streamUnsupported')) : null)),
+                h('span', { className: 'fmg-model-actions' },
+                  modelIsDefault
+                    ? h('span', { className: 'fmg-default-badge', title: t('defaultModel') }, icon(ICON.star), t('defaultModel'))
+                    : h(Button, {
+                      size: 'sm', variant: 'ghost', title: t('setDefaultModel'),
+                      onClick: () => onDefaultModel && onDefaultModel(m.id),
+                      disabled: !row.enabled || !m.enabled,
+                    }, t('setDefaultModel')),
+                  multi
+                    ? h(Button, { size: 'sm', variant: 'ghost', className: 'fmg-danger-text', onClick: () => removeModelRow(m.id) }, t('removeModel'))
                     : null)),
               m.transport && !transports.includes(m.transport) ? h('p', { className: 'fmg-hint fmg-error', role: 'alert' }, t('legacySeedream')) : null);
           }))) : null,

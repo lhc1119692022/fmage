@@ -195,22 +195,27 @@ test('settings prepends new providers at top, exposes per-model stream=true, and
   const savedIndex = stateIndex;
   const cardTree = providerCards[0].type(providerCards[0].props);
   stateIndex = savedIndex;
-  const streamToggles = findNodes(cardTree, n => n.props?.className === 'fmg-stream-toggle');
+  const streamToggles = findNodes(cardTree, n => String(n.props?.className || '').split(' ').includes('fmg-stream-toggle'));
   assert.equal(streamToggles.length, 3, 'every model row renders a stream=true toggle');
   assert.equal(streamToggles[0].props['data-disabled'], 'false');
   assert.equal(streamToggles[2].props['data-disabled'], 'true', 'midjourney disables stream=true');
   // Compact layout: name + Base URL share one row, API key + model actions share one row,
-  // and each model row keeps label, input, transport, stream, default and enable on one line.
+  // and each model row puts identity on line 1, labelled switches and text actions on line 2.
   const pairRow = findNodes(cardTree, n => n.props?.className === 'fmg-row-pair')[0];
   assert.match(JSON.stringify(pairRow), /名称[\s\S]*Base URL/);
   const keyRow = findNodes(cardTree, n => n.props?.className === 'fmg-row-key')[0];
   assert.match(JSON.stringify(keyRow), /API Key[\s\S]*拉取上游模型[\s\S]*添加模型/);
   const lines = findNodes(cardTree, n => n.props?.className === 'fmg-model-line');
   assert.equal(lines.length, 3);
-  const firstLine = JSON.stringify(lines[0]);
-  for (const part of ['"Model"', '"Transport"', 'fmg-stream-toggle', '设为默认模型|当前默认', '启用模型', '移除模型']) {
-    assert.match(firstLine, new RegExp(part), `model line contains ${part}`);
+  assert.match(JSON.stringify(lines[0]), /"Model"[\s\S]*"Transport"/);
+  const bars = findNodes(cardTree, n => n.props?.className === 'fmg-model-bar');
+  assert.equal(bars.length, 3);
+  const defaultBar = JSON.stringify(bars[0]);
+  for (const part of ['"启用"', '流式输出', 'fmg-default-badge', '默认模型', '移除模型']) {
+    assert.match(defaultBar, new RegExp(part), `model bar shows ${part}`);
   }
+  assert.match(JSON.stringify(bars[1]), /"设为默认"/, 'non-default models show a text action');
+  assert.match(JSON.stringify(bars[2]), /不支持/, 'midjourney explains why streaming is off');
 
   // Click "添加提供商" button -> new card prepends to index 0 (top of the list).
   const addBtn = findNodes(tree, n => n.props?.onClick && n.children?.includes('添加提供商'))[0];
