@@ -35,10 +35,12 @@
     }
   },
   "active_providers": [
+    "magirouter",
     "openai-image-2",
     "ezai-nano"
   ],
-  "default_provider": "",
+  "default_provider": "magirouter",
+  "default_model": "gpt-image-2.5",
   "show_provider_pill": true,
   "retry_on_failure": false,
   "retry_count": 2,
@@ -46,6 +48,15 @@
   "output_dir": "",
   "cache_dir": "",
   "providers": {
+    "magirouter": {
+      "transport": "openai-images",
+      "base_url": "https://api.magirouter.com/v1",
+      "model": "gpt-image-2.5",
+      "api_key": "",
+      "api_key_env": "MAGIROUTER_API_KEY",
+      "async_mode": true,
+      "image_field": "image[]"
+    },
     "seedream-relay": {
       "transport": "seedream",
       "base_url": "https://images.example.com/v1",

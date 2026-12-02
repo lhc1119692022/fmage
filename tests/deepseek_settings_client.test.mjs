@@ -235,6 +235,170 @@ test('settings prepends new providers at top, exposes per-model stream=true, and
   assert.deepEqual(lastPut.changes, { default_provider: 'Hub', default_model: 'gemini-3.1-flash-image' });
 });
 
+test('model blocks only exist when added, and changed credentials prune models upstream no longer lists', async () => {
+  let stateValues = [];
+  let stateIndex = 0;
+  const reactStub = {
+    Fragment: Symbol('Fragment'),
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useState: initial => {
+      const idx = stateIndex++;
+      if (!(idx in stateValues)) stateValues[idx] = typeof initial === 'function' ? initial() : initial;
+      return [stateValues[idx], next => { stateValues[idx] = typeof next === 'function' ? next(stateValues[idx]) : next; }];
+    },
+    useEffect: () => {},
+    useCallback: fn => fn,
+    useRef: current => ({ current }),
+  };
+  const view = {
+    path: '/demo/providers.json', exists: true, revision: 'rev-1', config_source: 'host-default',
+    active_providers: ['Hub'], default_provider: 'Hub', default_model: 'gpt-image-2.5', show_provider_pill: true,
+    transports: ['openai-images', 'seedream', 'gemini-generate-content', 'midjourney'],
+    runninghubOrigins: ['https://www.runninghub.ai'], instanceTypes: ['default'],
+    providers: [], workflow_connections: [], workflows: [], active_workflow: null, output_dir: '', cache_dir: '',
+    retry_on_failure: false, retry_count: 2, complexity: false,
+  };
+  let lastPut = null;
+  const modelCalls = [];
+  const upstream = {
+    'openai-images': ['gpt-image-2', 'gpt-image-2.6'],
+    'gemini-generate-content': ['gemini-3.1-flash-image'],
+  };
+  const fetchStub = async (url, init) => {
+    if (url === 'api/fmage.models') {
+      const body = JSON.parse(init.body);
+      modelCalls.push(body);
+      assert.equal(body.api_key, 'sk-new', 'pruning asks with the newly typed key');
+      return { ok: true, status: 200, json: async () => ({ models: upstream[body.transport] || [] }) };
+    }
+    if (init && init.method === 'PUT') {
+      lastPut = JSON.parse(init.body);
+      return { ok: true, status: 200, json: async () => view };
+    }
+    return { ok: true, status: 200, json: async () => view };
+  };
+  let registered;
+  const source = readFileSync(new URL('../adapters/deepseek/client.js', import.meta.url), 'utf8');
+  const style = { dataset: {}, remove() {} };
+  const doc = { querySelector: () => null, createElement: () => style, head: { append() {} }, addEventListener() {}, removeEventListener() {} };
+  vm.runInNewContext(source, {
+    window: { __ModuleLoader__: { load: entry => { registered = entry; } }, innerWidth: 1200, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
+    document: doc,
+    fetch: fetchStub,
+  });
+  const primitives = {
+    Button: ({ children, ...props }) => reactStub.createElement('button', props, children),
+    Switch: ({ checked, label }) => reactStub.createElement('button', { role: 'switch', 'aria-checked': checked, 'aria-label': label }),
+  };
+  const plugin = registered.factory(id => id === '@deepseek-ai/dsh-client-ui-primitives' ? primitives : id === 'react' ? reactStub : {});
+  let dictionaries; let settingsComp;
+  plugin.apply({
+    effect: fn => fn(), inject: () => {}, get: () => undefined,
+    locale: { register: (ns, dicts) => { dictionaries = { ns, dicts }; return () => {}; }, bind: () => key => dictionaries.dicts.zh[key] ?? key },
+    slots: { inject: (_name, cb) => cb(), register: (options, c) => { if (options.name === 'settings.section') settingsComp = c; } },
+  });
+  const t = (key, params) => String(dictionaries.dicts.zh[key] ?? key).replace(/\{(\w+)\}/g, (all, name) => (params && name in params ? String(params[name]) : all));
+  const findNodes = (node, pred, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach(item => findNodes(item, pred, out)); return out; }
+    if (pred(node)) out.push(node);
+    if (Array.isArray(node.children)) findNodes(node.children, pred, out);
+    return out;
+  };
+  const IDLE_DRAG = { list: null, from: null, over: null, pos: null };
+  const renderSettings = (draft, extra = {}) => {
+    stateValues = [view, draft, true, false, '', '', false, 'providers', 'merge', null, new Set(draft.providers.map(p => p.id)), IDLE_DRAG];
+    Object.assign(stateValues, extra);
+    stateIndex = 0;
+    return settingsComp({ t, close() {} });
+  };
+  const renderCard = (tree, cardState = []) => {
+    const card = findNodes(tree, n => typeof n.type === 'function' && n.type.name === 'ProviderCard')[0];
+    const saved = stateIndex;
+    const cardStateStart = stateValues.length;
+    cardState.forEach((value, offset) => { stateValues[cardStateStart + offset] = value; });
+    stateIndex = cardStateStart;
+    const cardTree = card.type(card.props);
+    stateIndex = saved;
+    return { card, cardTree, cardStateStart };
+  };
+  const emptyDraft = {
+    providers: [], defaultProvider: null, defaultModel: null, showProviderPill: true,
+    connections: [], workflows: [], defaultWorkflow: null,
+    output_dir: '', cache_dir: '', retry_on_failure: false, retry_count: '2', complexity: false,
+  };
+
+  // 1. A new provider starts without any model block.
+  const tree = renderSettings(emptyDraft);
+  findNodes(tree, n => n.props?.onClick && n.children?.includes('添加提供商'))[0].props.onClick();
+  const created = stateValues[1].providers[0];
+  assert.equal(created.models.length, 0, 'new providers carry no blank model');
+  let rendered = renderCard(renderSettings(stateValues[1]));
+  assert.equal(findNodes(rendered.cardTree, n => n.props?.className === 'fmg-model-list').length, 0, 'no model block without models');
+  // Labels sit in front of their inputs and the key toggle lives inside the key field.
+  const pair = findNodes(rendered.cardTree, n => n.props?.className === 'fmg-row-pair')[0];
+  assert.deepEqual(pair.children.map(n => n.type), ['label', 'input', 'label', 'input']);
+  const fetchIcon = findNodes(rendered.cardTree, n => n.props?.label === '拉取上游模型')[0];
+  assert.ok(fetchIcon, 'fetching is an icon button');
+  assert.equal(typeof fetchIcon.type, 'function');
+  // "添加模型" adds the blank block by hand.
+  const draftWithNew = stateValues[1];
+  findNodes(rendered.cardTree, n => n.children?.includes('添加模型'))[0].props.onClick();
+  assert.equal(stateValues[1].providers[0].models.length, 1);
+  assert.equal(stateValues[1].providers[0].models[0].model, '');
+  rendered = renderCard(renderSettings(stateValues[1]));
+  assert.equal(findNodes(rendered.cardTree, n => n.props?.className === 'fmg-model-list').length, 1, 'the added block shows');
+  // The only model can be removed again, which hides the block.
+  findNodes(rendered.cardTree, n => n.children?.includes('移除模型'))[0].props.onClick();
+  assert.equal(stateValues[1].providers[0].models.length, 0);
+  // Saving a provider without models is refused locally with a clear message.
+  stateValues[1] = { ...draftWithNew, providers: [{ ...draftWithNew.providers[0], name: 'Fresh', base_url: 'https://fresh.example/v1' }] };
+  const blocked = renderSettings(stateValues[1]);
+  lastPut = null;
+  await findNodes(blocked, n => n.children?.includes('保存'))[0].props.onClick();
+  assert.equal(lastPut, null, 'no PUT without a model');
+  assert.match(stateValues[4], /至少需要一个模型/);
+
+  // 2. A changed key on fetch drops models the new upstream does not list.
+  const hub = {
+    id: 'p-hub', from: 'Hub', name: 'Hub', enabled: true, transport: 'openai-images', base_url: 'https://hub.example/v1',
+    saved_base_url: 'https://hub.example/v1', model: 'gpt-image-2.5', stream: false, async_mode: false,
+    api_key: 'sk-new', api_key_set: true, api_key_masked: 'sk-***', api_key_env: '', revealed: null,
+    models: [
+      { id: 'm1', from_model: 'gpt-image-2.5', model: 'gpt-image-2.5', transport: 'openai-images', enabled: true, stream: false, async_mode: false },
+      { id: 'm2', from_model: 'gemini-3.1-flash-image', model: 'gemini-3.1-flash-image', transport: 'gemini-generate-content', enabled: true, stream: false, async_mode: false },
+      { id: 'm3', from_model: 'mj-v8.2', model: 'mj-v8.2', transport: 'midjourney', enabled: true, stream: false, async_mode: true },
+      { id: 'm4', from_model: null, model: 'gpt-image-2', transport: 'openai-images', enabled: true, stream: false, async_mode: false },
+    ],
+  };
+  const hubDraft = { ...emptyDraft, providers: [hub], defaultProvider: 'p-hub', defaultModel: 'm1' };
+  rendered = renderCard(renderSettings(hubDraft));
+  await findNodes(rendered.cardTree, n => n.props?.label === '拉取上游模型')[0].props.onClick();
+  assert.deepEqual(modelCalls.map(c => c.transport).sort(), ['gemini-generate-content', 'openai-images'], 'midjourney is never listed');
+  assert.deepEqual([...stateValues[1].providers[0].models.map(m => m.id)], ['m2', 'm3', 'm4']);
+  assert.equal(stateValues[1].providers[0].model, 'gemini-3.1-flash-image', 'primary model follows the pruned list');
+  assert.deepEqual([...stateValues[rendered.cardStateStart].pruned], ['gpt-image-2.5']);
+
+  // 3. Saving directly also prunes first, then saves only supported models.
+  modelCalls.length = 0;
+  const withBlank = { ...hub, models: [...hub.models, { id: 'm5', from_model: null, model: '', transport: 'openai-images', enabled: true, stream: false, async_mode: false }] };
+  const saveTree = renderSettings({ ...hubDraft, providers: [withBlank] });
+  await findNodes(saveTree, n => n.children?.includes('保存'))[0].props.onClick();
+  assert.ok(modelCalls.length >= 2, 'save checks the upstream lists first');
+  assert.ok(lastPut, 'save goes through after pruning');
+  assert.deepEqual(lastPut.changes.providers[0].models.map(m => m.model), ['gemini-3.1-flash-image', 'mj-v8.2', 'gpt-image-2'],
+    'unlisted and blank models are not saved');
+  assert.equal(lastPut.changes.default_model, 'gemini-3.1-flash-image', 'a pruned default falls back to the first enabled model');
+  assert.match(stateValues[5], /gpt-image-2\.5/, 'the notice names the removed model');
+
+  // 4. Unchanged credentials never trigger an upstream check on save.
+  modelCalls.length = 0;
+  const untouched = { ...hub, api_key: undefined };
+  await findNodes(renderSettings({ ...hubDraft, providers: [untouched] }), n => n.children?.includes('保存'))[0].props.onClick();
+  assert.equal(modelCalls.length, 0);
+  assert.equal(lastPut.changes.providers[0].models.length, 4);
+});
+
 test('client registers the Fmage settings section and renders its loading state', { skip: !available && 'DSH checkout not found' }, () => {
   const requireReact = createRequire(join(reactDom, 'package.json'));
   const { plugin, style } = loadClient(id => requireReact(id));

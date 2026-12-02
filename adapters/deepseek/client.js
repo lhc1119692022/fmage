@@ -65,15 +65,24 @@ window.__ModuleLoader__.load({
 .fmg input,.fmg select,.fmg textarea{box-sizing:border-box;width:100%;font:inherit;color:inherit;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l4);border-radius:8px;padding:6px 8px}
 .fmg textarea{min-height:90px;font-family:var(--dsw-font-mono,monospace);resize:vertical}
 .fmg input[readonly]{color:var(--dsw-alias-label-tertiary)}
-.fmg-key{display:flex;gap:6px;align-items:center}
-.fmg-key>input{flex:1;min-width:0}
+.fmg-key{position:relative;display:flex;align-items:center;min-width:0}
+.fmg-key>input{flex:1;min-width:0;padding-right:34px}
+/* The reveal toggle sits inside the field's right edge instead of beside it. */
+.fmg-key>.fmg-key-eye{position:absolute;right:3px;top:50%;transform:translateY(-50%);width:26px;height:26px;border:0;border-radius:6px;background:0 0}
+.fmg-key>.fmg-key-eye:hover{background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.05))}
 .fmg-models{display:flex;flex-wrap:wrap;gap:6px;max-height:150px;overflow:auto;padding:2px 0}
 .fmg-card[data-off=true] .fmg-provider-fields{opacity:.6}
 .fmg-provider-fields{display:flex;flex-direction:column;gap:10px}
-.fmg-row-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px 12px;align-items:end}
-.fmg-row-key{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
-.fmg-row-key>.fmg-field{flex:1 1 260px}
-.fmg-row-actions{display:flex;gap:8px;flex:none;align-items:center;min-height:32px}
+/* Credentials: one grid so every label sits in front of its field and the
+   label column lines up across rows; the row wrappers only group the markup. */
+.fmg-cred{display:grid;grid-template-columns:max-content minmax(0,1fr) max-content minmax(0,2fr);gap:8px 10px;align-items:center}
+.fmg-row-pair,.fmg-row-key{display:contents}
+.fmg-cred label{color:var(--dsw-alias-label-secondary);font-size:12px;white-space:nowrap}
+.fmg-row-key-main{grid-column:2/-1;display:flex;align-items:center;gap:8px;min-width:0}
+.fmg-row-key-main>.fmg-key{flex:1;min-width:0}
+.fmg-row-actions{display:flex;gap:8px;flex:none;align-items:center}
+.fmg-icon.fmg-busy svg{animation:fmg-spin 1s linear infinite}
+@keyframes fmg-spin{to{transform:rotate(360deg)}}
 .fmg-model-list{display:flex;flex-direction:column;gap:8px}
 .fmg-model-row{border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-1)}
 .fmg-model-row[data-off=true]{opacity:.6}
@@ -266,6 +275,9 @@ window.__ModuleLoader__.load({
       streamBlockedMidjourney: 'Midjourney 固定走异步模式，不支持 stream=true',
       streamBlockedAsync: '该模型已开启 async_mode，与 stream=true 互斥',
       modelsPickHint: '点击上方拉取的模型即可一键添加（再点移除）；输入框仍可手动编辑。',
+      modelsPruned: '凭据已更改，已移除上游不存在的模型：{models}',
+      modelsPrunedOnSave: '已移除上游不存在的模型：{models}',
+      modelsRequired: '{name}：至少需要一个模型。请拉取上游模型后选择，或点击“添加模型”手动填写。',
       name: '名称', transport: 'Transport', baseUrl: 'Base URL', model: 'Model', apiKey: 'API Key',
       legacySeedream: '旧 Seedream 接口已停用。请先确认服务支持同步 Ark 请求与图片响应，再选择对应的 Transport。',
       enable: '启用 {name}', remove: '移除', show: '显示密钥', hide: '隐藏密钥',
@@ -358,6 +370,9 @@ window.__ModuleLoader__.load({
       streamBlockedMidjourney: 'Midjourney is always asynchronous and does not support stream=true',
       streamBlockedAsync: 'async_mode is enabled for this model and cannot be combined with stream=true',
       modelsPickHint: 'Click a fetched model to add or remove it; model fields stay editable.',
+      modelsPruned: 'Credentials changed; removed models the provider no longer lists: {models}',
+      modelsPrunedOnSave: 'Removed models the provider no longer lists: {models}',
+      modelsRequired: '{name}: add at least one model. Fetch upstream models and pick one, or use “Add model” to type it.',
       name: 'Name', transport: 'Transport', baseUrl: 'Base URL', model: 'Model', apiKey: 'API key',
       legacySeedream: 'Legacy Seedream transport is disabled. Verify synchronous Ark requests and image responses before choosing a transport.',
       enable: 'Enable {name}', remove: 'Remove', show: 'Show key', hide: 'Hide key',
@@ -428,6 +443,9 @@ window.__ModuleLoader__.load({
       eyeOff: 'M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2',
       grip: 'M9 6h6M9 12h6M9 18h6',
       download: 'M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2',
+      // Cloud with a down arrow: pull the provider's model list.
+      fetch: 'M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 17.8 8.2 4 4 0 0 1 17 18M12 11v8m0 0l-3-3m3 3l3-3',
+      spinner: 'M21 12a9 9 0 1 1-6.2-8.56',
       star: 'M12 3.5l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 10l6.1-.9z',
       trash: 'M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6',
     };
@@ -469,6 +487,9 @@ window.__ModuleLoader__.load({
           async_mode: m.async_mode === true || m.transport === 'midjourney',
         }));
       }
+      // No model at all means no model block: a provider starts empty until
+      // the user fetches upstream models or adds one by hand.
+      if (!String(p?.model ?? '').trim()) return [];
       return [{
         model: String(p?.model ?? ''),
         transport: String(p?.transport ?? ''),
@@ -477,6 +498,62 @@ window.__ModuleLoader__.load({
         async_mode: p?.async_mode === true || p?.transport === 'midjourney',
       }];
     };
+    /** Keep the provider's mirrored primary fields in step with its model rows. */
+    const withModels = (p, models) => {
+      const primary = models.find(m => m.enabled) || models[0];
+      return {
+        ...p, models,
+        model: primary?.model ?? '',
+        transport: primary?.transport ?? p.transport,
+        stream: primary?.stream === true,
+      };
+    };
+    const hasModelName = m => Boolean(String(m?.model ?? '').trim());
+    const upstreamModelId = id => String(id ?? '').trim().replace(/^models\//i, '');
+    // Mirrors MODEL_LIST_LIMIT in config-api.mjs: a full page may be truncated,
+    // so it cannot prove that a model is missing.
+    const MODEL_LIST_LIMIT = 500;
+    // Midjourney relays do not list their bot versions on a models endpoint.
+    const UNLISTED_TRANSPORTS = ['midjourney'];
+    const providerKeyReady = p => (p.api_key === undefined
+      ? Boolean(p.api_key_set || p.api_key_env)
+      : Boolean(String(p.api_key).trim()));
+    /** A new provider, a typed key or an edited address leaves the stored model list unverified. */
+    const credentialsChanged = p => !p.from || p.api_key !== undefined
+      || (p.saved_base_url !== undefined && String(p.base_url ?? '') !== String(p.saved_base_url));
+    const fetchUpstreamModels = async (p, transport) => {
+      const data = await request(MODELS, { method: 'POST', body: JSON.stringify({
+        provider: p.from || undefined, transport, base_url: p.base_url,
+        ...(p.api_key === undefined ? {} : { api_key: p.api_key }),
+      }) });
+      return Array.isArray(data?.models) ? data.models : [];
+    };
+    /**
+     * Split a provider's model rows into the ones its upstream still lists and
+     * the ones it does not. Each transport asks its own list endpoint; a list
+     * that fails, comes back empty or may be truncated proves nothing, so those
+     * rows stay. `known` holds lists already fetched, keyed by transport.
+     */
+    async function pruneToUpstream(p, known = {}) {
+      const rows = Array.isArray(p.models) ? p.models : [];
+      const lists = { ...known };
+      const asked = new Set(rows.filter(hasModelName).map(m => m.transport)
+        .filter(transport => transport && !UNLISTED_TRANSPORTS.includes(transport)));
+      for (const transport of asked) {
+        if (lists[transport] !== undefined) continue;
+        try { lists[transport] = await fetchUpstreamModels(p, transport); }
+        catch { lists[transport] = null; }
+      }
+      const kept = [];
+      const removed = [];
+      for (const m of rows) {
+        const ids = hasModelName(m) && asked.has(m.transport) ? lists[m.transport] : null;
+        if (!Array.isArray(ids) || !ids.length || ids.length >= MODEL_LIST_LIMIT) { kept.push(m); continue; }
+        const offered = new Set(ids.map(upstreamModelId));
+        (offered.has(upstreamModelId(m.model)) ? kept : removed).push(m);
+      }
+      return { kept, removed };
+    }
     const inferTransportForModel = (modelId, fallback = 'openai-images') => {
       const text = String(modelId || '').trim();
       if (/^(?:models\/)?(?:gemini|nano[-_\s]?banana)/i.test(text)) return 'gemini-generate-content';
@@ -508,6 +585,7 @@ window.__ModuleLoader__.load({
           stream: primary?.stream === true,
           async_mode: primary?.async_mode === true,
           models,
+          saved_base_url: p.base_url,
           api_key: undefined,
           revealed: null,
         };
@@ -546,7 +624,10 @@ window.__ModuleLoader__.load({
       const active = draft.workflows.find(w => w.id === draft.defaultWorkflow);
       const secret = row => row.api_key === undefined ? {} : { api_key: row.api_key };
       const defaultProviderRow = draft.providers.find(p => p.id === draft.defaultProvider) || null;
-      const defaultProviderModels = defaultProviderRow ? (Array.isArray(defaultProviderRow.models) ? defaultProviderRow.models : providerModelsOf(defaultProviderRow)) : [];
+      // Model blocks left blank are drafts the user never filled in; they are
+      // dropped rather than saved, and a provider needs at least one real model.
+      const savedModelsOf = p => (Array.isArray(p.models) ? p.models : providerModelsOf(p)).filter(hasModelName);
+      const defaultProviderModels = defaultProviderRow ? savedModelsOf(defaultProviderRow) : [];
       const defaultModelRow = defaultProviderRow
         ? (defaultProviderModels.find(m => m.id === draft.defaultModel && m.enabled !== false)
           || defaultProviderModels.find(m => m.enabled !== false)
@@ -555,7 +636,8 @@ window.__ModuleLoader__.load({
         : null;
       return {
         providers: draft.providers.map(p => {
-          const modelRows = Array.isArray(p.models) && p.models.length ? p.models : providerModelsOf(p);
+          const modelRows = savedModelsOf(p);
+          if (!modelRows.length) throw new Error(t('modelsRequired', { name: p.name || '?' }));
           return {
             name: p.name, from: p.from, enabled: p.enabled, base_url: p.base_url,
             models: modelRows.map(m => ({
@@ -633,7 +715,7 @@ window.__ModuleLoader__.load({
           id, type: visible ? 'text' : 'password', value, placeholder, autoComplete: 'off', spellCheck: false,
           onChange: e => onChange({ api_key: e.target.value }),
         }),
-        h(IconButton, { label: visible ? t('hide') : t('show'), path: visible ? ICON.eyeOff : ICON.eye, onClick: toggle }));
+        h(IconButton, { label: visible ? t('hide') : t('show'), path: visible ? ICON.eyeOff : ICON.eye, onClick: toggle, className: 'fmg-key-eye' }));
     }
 
     const Field = ({ id, label, wide, children }) => h('div', { className: wide ? 'fmg-field fmg-wide' : 'fmg-field' },
@@ -657,26 +739,19 @@ window.__ModuleLoader__.load({
     function ProviderCard({ t, row, transports, update, onRemove, onDefault, onDefaultModel, isDefault, defaultModelId, showHandle, setError, open, onToggle, dragging, drop, onDragStart, onDragOver, onDrop, onDragEnd }) {
       const f = field => `fmg-${row.id}-${field}`;
       const remove = () => { if (window.confirm(t('confirmRemove', { name: row.name || '?' }))) onRemove(); };
-      const modelRows = Array.isArray(row.models) && row.models.length
+      const modelRows = Array.isArray(row.models)
         ? row.models
-        : [{ id: `${row.id}-m0`, from_model: row.model || null, model: row.model || '', transport: row.transport || transports[0] || 'openai-images', enabled: true, stream: row.stream === true, async_mode: row.async_mode === true }];
+        : providerModelsOf(row).map((m, idx) => ({ ...m, id: `${row.id}-m${idx}`, from_model: m.model || null, transport: m.transport || transports[0] || 'openai-images' }));
       const primaryModel = modelRows.find(m => m.enabled) || modelRows[0];
       const fetchTransport = transports.includes(primaryModel?.transport) ? primaryModel.transport : (transports[0] || 'openai-images');
-      const IDLE_MODELS = { base: '', transport: '', loading: false, error: '', items: null };
+      const IDLE_MODELS = { base: '', transport: '', loading: false, error: '', items: null, pruned: [] };
       const [modelList, setModelList] = useState(IDLE_MODELS);
       // Fetching is an upstream call, so it needs the same two inputs the call
       // uses: an address and a key (typed now, stored, or from the environment).
-      const keyReady = row.api_key === undefined
-        ? Boolean(row.api_key_set || row.api_key_env)
-        : Boolean(row.api_key.trim());
+      const keyReady = providerKeyReady(row);
       const syncModels = nextModels => {
-        const primary = nextModels.find(m => m.enabled) || nextModels[0];
-        update({
-          models: nextModels,
-          model: primary?.model ?? '',
-          transport: primary?.transport ?? row.transport,
-          stream: primary?.stream === true,
-        });
+        const next = withModels(row, nextModels);
+        update({ models: nextModels, model: next.model, transport: next.transport, stream: next.stream });
       };
       const updateModel = (modelId, patch) => {
         syncModels(modelRows.map(m => {
@@ -699,21 +774,22 @@ window.__ModuleLoader__.load({
         };
         syncModels([...modelRows, nextRow]);
       };
-      const removeModelRow = modelId => {
-        if (modelRows.length <= 1) return;
-        syncModels(modelRows.filter(m => m.id !== modelId));
-      };
+      // The last model may go too: with no models the block disappears until
+      // the user fetches or adds one again.
+      const removeModelRow = modelId => syncModels(modelRows.filter(m => m.id !== modelId));
       const toggleFetchedModel = modelName => {
         const existing = modelRows.find(m => m.model === modelName);
         if (existing) {
-          if (modelRows.length > 1) removeModelRow(existing.id);
+          removeModelRow(existing.id);
           return;
         }
         const inferred = transports.includes(inferTransportForModel(modelName, fetchTransport))
           ? inferTransportForModel(modelName, fetchTransport)
           : fetchTransport;
-        if (modelRows.length === 1 && !String(modelRows[0].model || '').trim()) {
-          updateModel(modelRows[0].id, { model: modelName, transport: inferred });
+        // A blank block the user added by hand is filled instead of left behind.
+        const blank = modelRows.find(m => !hasModelName(m));
+        if (blank) {
+          updateModel(blank.id, { model: modelName, transport: inferred });
           return;
         }
         addModelRow({ model: modelName, transport: inferred });
@@ -722,22 +798,32 @@ window.__ModuleLoader__.load({
         const base = row.base_url;
         const transport = fetchTransport;
         if (!String(base).trim() || !keyReady) {
-          setModelList({ base, transport, loading: false, error: t('needCredentials'), items: null });
+          setModelList({ ...IDLE_MODELS, base, transport, error: t('needCredentials') });
           return;
         }
-        setModelList({ base, transport, loading: true, error: '', items: null });
+        setModelList({ ...IDLE_MODELS, base, transport, loading: true });
+        let items;
         try {
-          const data = await request(MODELS, { method: 'POST', body: JSON.stringify({
-            provider: row.from || undefined, transport, base_url: base,
-            ...(row.api_key === undefined ? {} : { api_key: row.api_key }),
-          }) });
-          setModelList({ base, transport, loading: false, error: '', items: Array.isArray(data?.models) ? data.models : [] });
+          items = await fetchUpstreamModels(row, transport);
         } catch (error) {
-          setModelList({ base, transport, loading: false, error: error.message, items: null });
+          setModelList({ ...IDLE_MODELS, base, transport, error: error.message });
+          return;
         }
+        // New credentials may reach a different catalogue: models the upstream
+        // no longer lists are removed so they cannot be picked by mistake.
+        let pruned = [];
+        if (credentialsChanged(row) && modelRows.some(hasModelName)) {
+          const { kept, removed } = await pruneToUpstream(row, { [transport]: items });
+          if (removed.length) {
+            pruned = removed.map(m => m.model);
+            syncModels(kept);
+          }
+        }
+        setModelList({ ...IDLE_MODELS, base, transport, items, pruned });
       };
       // A fetched list belongs to the form values it was requested for.
       const currentModels = modelList.base === row.base_url ? modelList : null;
+      const fetching = currentModels?.loading === true;
       const models = currentModels && currentModels.items && currentModels.items.length
         ? h('div', { className: 'fmg-models' }, currentModels.items.map(model => {
           const selected = modelRows.some(m => m.model === model);
@@ -770,23 +856,35 @@ window.__ModuleLoader__.load({
           }),
           h(Switch, { checked: row.enabled, label: t('enable', { name: row.name }), onChange: enabled => update({ enabled }) })),
         open ? h('div', { className: 'fmg-provider-fields' },
-          // Row 1: name and address side by side; the address gets the wider column.
-          h('div', { className: 'fmg-row-pair' },
-            Field({ id: f('name'), label: t('name'), children: h('input', { id: f('name'), value: row.name, onChange: e => update({ name: e.target.value }) }) }),
-            Field({ id: f('base'), label: t('baseUrl'), children: h('input', { id: f('base'), value: row.base_url, spellCheck: false, onChange: e => update({ base_url: e.target.value }) }) })),
-          // Row 2: credentials with the model actions beside them, in the order the
-          // upstream call needs: a URL and a key are what make fetching possible.
-          h('div', { className: 'fmg-row-key' },
-            Field({ id: f('key'), label: t('apiKey'), children: h(SecretField, { t, row, kind: 'provider', id: f('key'), onChange: update, setError }) }),
-            h('div', { className: 'fmg-row-actions' },
-              h(Button, { size: 'sm', variant: 'outline', onClick: fetchModels, disabled: currentModels?.loading },
-                currentModels?.loading ? t('fetchingModels') : t('fetchModels')),
-              h(Button, { size: 'sm', variant: 'outline', onClick: () => addModelRow() }, t('addModel')))),
+          // Labels sit in front of their fields; one grid keeps the label column aligned.
+          h('div', { className: 'fmg-cred' },
+            // Row 1: name and address side by side; the address gets the wider column.
+            h('div', { className: 'fmg-row-pair' },
+              h('label', { htmlFor: f('name') }, t('name')),
+              h('input', { id: f('name'), value: row.name, onChange: e => update({ name: e.target.value }) }),
+              h('label', { htmlFor: f('base') }, t('baseUrl')),
+              h('input', { id: f('base'), value: row.base_url, spellCheck: false, onChange: e => update({ base_url: e.target.value }) })),
+            // Row 2: credentials with the model actions beside them, in the order the
+            // upstream call needs: a URL and a key are what make fetching possible.
+            h('div', { className: 'fmg-row-key' },
+              h('label', { htmlFor: f('key') }, t('apiKey')),
+              h('div', { className: 'fmg-row-key-main' },
+                h(SecretField, { t, row, kind: 'provider', id: f('key'), onChange: update, setError }),
+                h('div', { className: 'fmg-row-actions' },
+                  h(IconButton, {
+                    label: fetching ? t('fetchingModels') : t('fetchModels'),
+                    path: fetching ? ICON.spinner : ICON.fetch,
+                    onClick: fetchModels, disabled: fetching, className: fetching ? 'fmg-busy' : undefined,
+                  }),
+                  h(Button, { size: 'sm', variant: 'outline', onClick: () => addModelRow() }, t('addModel')))))),
           currentModels?.error ? h('p', { className: 'fmg-hint fmg-error', role: 'alert' }, currentModels.error) : null,
           currentModels?.items && !currentModels.items.length ? h('p', { className: 'fmg-hint' }, t('noModels')) : null,
+          currentModels?.pruned?.length ? h('p', { className: 'fmg-hint', role: 'status' }, t('modelsPruned', { models: currentModels.pruned.join(', ') })) : null,
           models,
           models ? h('p', { className: 'fmg-hint' }, t('modelsPickHint')) : null,
-          h('div', { className: 'fmg-model-list', role: 'group', 'aria-label': t('modelsSection') }, modelRows.map((m, idx) => {
+          // Only providers that have models show the model block; a blank one
+          // appears when the user clicks "Add model".
+          modelRows.length ? h('div', { className: 'fmg-model-list', role: 'group', 'aria-label': t('modelsSection') }, modelRows.map((m, idx) => {
             const mf = field => `fmg-${row.id}-${m.id}-${field}`;
             const isMidjourney = m.transport === 'midjourney';
             const isAsync = m.async_mode === true && !isMidjourney;
@@ -840,11 +938,9 @@ window.__ModuleLoader__.load({
                       onClick: () => onDefaultModel && onDefaultModel(m.id),
                       disabled: !row.enabled || !m.enabled,
                     }, t('setDefaultModel')),
-                  multi
-                    ? h(Button, { size: 'sm', variant: 'ghost', className: 'fmg-danger-text', onClick: () => removeModelRow(m.id) }, t('removeModel'))
-                    : null)),
+                  h(Button, { size: 'sm', variant: 'ghost', className: 'fmg-danger-text', onClick: () => removeModelRow(m.id) }, t('removeModel')))),
               m.transport && !transports.includes(m.transport) ? h('p', { className: 'fmg-hint fmg-error', role: 'alert' }, t('legacySeedream')) : null);
-          }))) : null,
+          })) : null) : null,
         open ? h('div', { className: 'fmg-actions' },
           h(Button, { size: 'sm', variant: 'ghost', onClick: remove }, t('remove'))) : null);
     }
@@ -956,10 +1052,42 @@ window.__ModuleLoader__.load({
       const save = async (force = false) => {
         setBusy(true); setError(''); setNotice(''); setConflict(false);
         try {
+          // Providers whose key or address changed are checked against their
+          // upstream list first, so a model the new credentials cannot reach is
+          // removed before it is saved. Unreachable lists leave rows untouched.
+          // Validate the form before any upstream call; pruning only removes rows,
+          // so whatever fails here would fail after it too.
+          toChanges(draft, t);
+          let working = draft;
+          const pruned = [];
+          const removedIds = new Set();
+          const checked = await Promise.all(draft.providers.map(async p => {
+            if (!credentialsChanged(p) || !providerKeyReady(p) || !String(p.base_url ?? '').trim()
+              || !Array.isArray(p.models) || !p.models.some(hasModelName)) return p;
+            const { kept, removed } = await pruneToUpstream(p);
+            if (!removed.length) return p;
+            for (const m of removed) {
+              removedIds.add(m.id);
+              pruned.push(`${p.name || '?'} / ${m.model}`);
+            }
+            return withModels(p, kept);
+          }));
+          if (removedIds.size) {
+            working = { ...draft, providers: checked };
+            // The live draft loses only the removed rows, so it shows what was
+            // dropped even when the save itself is then refused.
+            const strip = p => (Array.isArray(p.models) && p.models.some(m => removedIds.has(m.id))
+              ? withModels(p, p.models.filter(m => !removedIds.has(m.id)))
+              : p);
+            setDraft(d => ({ ...d, providers: d.providers.map(strip) }));
+            setDirty(true);
+          }
+          const changes = toChanges(working, t);
           const base = force ? await request(ROUTE) : view;
           if (force) setView(base);
-          const next = await request(ROUTE, { method: 'PUT', body: JSON.stringify({ revision: base.revision, changes: toChanges(draft, t) }) });
-          setView(next); setDraft(toDraft(next)); setDirty(false); setNotice(t('saved'));
+          const next = await request(ROUTE, { method: 'PUT', body: JSON.stringify({ revision: base.revision, changes }) });
+          setView(next); setDraft(toDraft(next)); setDirty(false);
+          setNotice(pruned.length ? `${t('saved')} ${t('modelsPrunedOnSave', { models: pruned.join(', ') })}` : t('saved'));
         } catch (e) {
           setError(e.message);
           setConflict(e.status === 409);
@@ -968,13 +1096,10 @@ window.__ModuleLoader__.load({
       const set = patch => { setDraft(d => ({ ...d, ...patch })); setDirty(true); };
       const addProvider = () => {
         const firstTransport = view.transports[0] || 'openai-images';
-        const firstModel = {
-          id: key(), from_model: null, model: '', transport: firstTransport,
-          enabled: true, stream: false, async_mode: firstTransport === 'midjourney',
-        };
+        // No model block until the user fetches upstream models or adds one.
         const row = {
           id: key(), from: null, name: '', enabled: true, transport: firstTransport, base_url: '', model: '',
-          stream: false, async_mode: false, models: [firstModel],
+          stream: false, async_mode: false, models: [],
           api_key: '', api_key_set: false, api_key_masked: '', api_key_env: '', revealed: null,
         };
         providers.prepend(row);

@@ -275,6 +275,67 @@ class PollingTests(unittest.TestCase):
         )
         self.assertTrue(all("/v1/images/tasks/task-1" in url for url in requested_urls))
 
+    def test_relay_poll_url_and_interval_are_used_when_same_origin(self) -> None:
+        clock = FakeClock()
+        responses = iter(
+            [
+                {"task_id": "task-1", "status": "in_progress"},
+                {"task_id": "task-1", "status": "completed", "data": [{"b64_json": "abc"}]},
+            ]
+        )
+        requested_urls: list[str] = []
+
+        def get(url: str, api_key: str, timeout: int) -> dict[str, object]:
+            requested_urls.append(url)
+            return next(responses)
+
+        response, metadata, notes = transport.poll_remote_task(
+            self.args(interval=9),
+            "task-1",
+            "queued",
+            "secret",
+            0.0,
+            {},
+            get_fn=get,
+            sleep_fn=clock.sleep,
+            monotonic_fn=clock.monotonic,
+            now_fn=clock.iso_now,
+            poll_url="/v1/images/tasks/task-1",
+            poll_interval_seconds=2,
+        )
+
+        self.assertIn("data", response)
+        self.assertEqual(clock.value, 2)
+        self.assertEqual(metadata["remote_poll_interval_seconds"], 2)
+        self.assertIn("remote_poll_url_used", notes)
+        self.assertIn("remote_poll_interval_used", notes)
+        self.assertTrue(
+            all(
+                urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["response_format"] == ["b64_json"]
+                for url in requested_urls
+            )
+        )
+        self.assertTrue(
+            all(
+                url.startswith("https://images808.example/v1/images/tasks/task-1?")
+                for url in requested_urls
+            )
+        )
+
+    def test_relay_poll_url_rejects_a_different_origin(self) -> None:
+        self.assertIsNone(
+            transport.response_poll_url(
+                {"poll_url": "https://other.example/v1/images/tasks/task-1"},
+                "https://images808.example/v1",
+            )
+        )
+
+    def test_relay_poll_interval_is_clamped(self) -> None:
+        self.assertEqual(transport.response_poll_interval_seconds({"poll_interval_ms": 2000}), 2)
+        self.assertEqual(transport.response_poll_interval_seconds({"poll_interval_ms": 1}), 1)
+        self.assertEqual(transport.response_poll_interval_seconds({"poll_interval_ms": 600000}), 30)
+        self.assertIsNone(transport.response_poll_interval_seconds({"poll_interval_ms": "invalid"}))
+
     def test_failed_status_keeps_remote_task_id(self) -> None:
         clock = FakeClock()
         with self.assertRaises(transport.RemoteTaskError) as raised:

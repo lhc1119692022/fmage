@@ -133,15 +133,22 @@ test('settings page pins providers and lists fetched models', { skip: !available
   const second = cards()[0];
   const labelOf = text => [...second.querySelectorAll('label')].find(label => label.textContent === text);
   // Credentials come before the model: the fetch needs an address and a key.
+  // Every label sits in front of its own field.
   assert.deepEqual([...second.querySelectorAll('label')].map(label => label.textContent),
-    ['名称', 'Transport', 'Base URL', 'API Key', 'Model']);
+    ['名称', 'Base URL', 'API Key', 'Model', 'Transport']);
+  for (const text of ['名称', 'Base URL', 'API Key']) {
+    const label = labelOf(text);
+    assert.ok(label.nextElementSibling.contains(window.document.getElementById(label.htmlFor)), `${text} label precedes its field`);
+  }
+  // The reveal toggle lives inside the key field.
+  assert.ok(second.querySelector('.fmg-key > button.fmg-key-eye'), 'eye toggle is inside the key field');
   const modelLabel = labelOf('Model');
   assert.ok(modelLabel, 'model field is visible after expanding');
   const modelInput = window.document.getElementById(modelLabel.htmlFor);
   assert.equal(modelInput.value, 'gpt-image-2.5');
 
-  const fetchButton = second.querySelector('button[title="拉取上游模型"]');
-  assert.ok(fetchButton, 'model field has a fetch button');
+  const fetchButton = second.querySelector('button.fmg-icon[title="拉取上游模型"]');
+  assert.ok(fetchButton, 'fetching is an icon button');
   // Nothing typed and nothing stored: refuse locally instead of calling upstream.
   await act(async () => { fetchButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
   await act(async () => {});
@@ -163,8 +170,9 @@ test('settings page pins providers and lists fetched models', { skip: !available
 
   const sunburst = [...second.querySelectorAll('button.fmg-model')].find(button => button.textContent === 'gpt-image-2.5-sunburst');
   await act(async () => { sunburst.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
-  assert.equal(modelInput.value, 'gpt-image-2.5-sunburst');
-  assert.equal(modelRequests, 1);
+  const modelValues = [...second.querySelectorAll('.fmg-model-line input')].map(input => input.value);
+  assert.deepEqual(modelValues, ['gpt-image-2.5', 'gpt-image-2.5-sunburst'], 'a fetched model adds its own block');
+  assert.equal(modelRequests, 1, 'the listed transport is not fetched twice for pruning');
   assert.ok(calls.includes('api/fmage.models'));
 
   const settingsTab = [...container.querySelectorAll('button[role="tab"]')].find(button => button.textContent === '设置');

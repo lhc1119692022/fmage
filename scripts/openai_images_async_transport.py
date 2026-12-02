@@ -23,6 +23,7 @@ TRANSPORT_NAME = "openai-images"
 DEFAULT_RESPONSE_FORMAT = "url"
 DEFAULT_PENDING_TOTAL_TIMEOUT = None
 DEFAULT_POLL_INTERVAL = 5
+MAX_POLL_INTERVAL_SECONDS = 30
 
 PENDING_STATUSES = {"queued", "pending", "processing", "in_progress", "running"}
 SUCCESS_STATUSES = {"completed", "complete", "succeeded", "success"}
@@ -107,6 +108,54 @@ def task_status_endpoint_template(base_url: str, response_format: str) -> str:
         base_url,
         "/images/tasks/{task_id}",
         {"response_format": response_format},
+    )
+
+
+def response_poll_url(response: dict[str, Any], base_url: str) -> str | None:
+    """Use a relay-provided poll URL only when it stays on the configured origin."""
+    raw = response.get("poll_url")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    base = urllib.parse.urlsplit(base_url.strip())
+    candidate = urllib.parse.urlsplit(raw.strip())
+    if not candidate.scheme:
+        if not candidate.path.startswith("/"):
+            return None
+        candidate = urllib.parse.urlsplit(
+            urllib.parse.urlunsplit(
+                (base.scheme, base.netloc, candidate.path, candidate.query, candidate.fragment)
+            )
+        )
+    if candidate.scheme not in {"http", "https"} or candidate.netloc != base.netloc:
+        return None
+    return urllib.parse.urlunsplit(
+        (candidate.scheme, candidate.netloc, candidate.path, candidate.query, candidate.fragment)
+    )
+
+
+def response_poll_interval_seconds(response: dict[str, Any]) -> int | None:
+    raw = response.get("poll_interval_ms")
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        interval_ms = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if interval_ms <= 0:
+        return None
+    return min(MAX_POLL_INTERVAL_SECONDS, max(1, (interval_ms + 999) // 1000))
+
+
+def with_query_parameter(url: str, key: str, value: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    query = [
+        (item_key, item_value)
+        for item_key, item_value in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        if item_key != key
+    ]
+    query.append((key, value))
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urllib.parse.urlencode(query), parsed.fragment)
     )
 
 
@@ -201,6 +250,8 @@ def poll_remote_task(
     sleep_fn: Callable[[float], None] | None = None,
     monotonic_fn: Callable[[], float] | None = None,
     now_fn: Callable[[], str] | None = None,
+    poll_url: str | None = None,
+    poll_interval_seconds: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     get_fn = get_fn or openai.json_get
     sleep_fn = sleep_fn or time.sleep
@@ -209,16 +260,31 @@ def poll_remote_task(
 
     budgets = [v for v in (args.timeout, getattr(args, "pending_total_timeout", None)) if v]
     total_timeout = min(budgets) if budgets else None
-    poll_interval = max(1, int(getattr(args, "poll_interval", DEFAULT_POLL_INTERVAL) or 0))
+    fallback_interval = max(1, int(getattr(args, "poll_interval", DEFAULT_POLL_INTERVAL) or 0))
+    poll_interval = min(
+        MAX_POLL_INTERVAL_SECONDS,
+        max(1, int(poll_interval_seconds or fallback_interval)),
+    )
     deadline = bounded_deadline(request_started + total_timeout if total_timeout is not None else float("inf"))
     # Submission may request URLs; retrieve the existing task as bytes to avoid
     # an unnecessary CDN request and URL-to-base64 recovery round trip.
-    status_url = task_status_endpoint(args.base_url, task_id, "b64_json")
+    resolved_poll_url = (
+        response_poll_url({"poll_url": poll_url}, args.base_url) if poll_url else None
+    )
+    status_url = (
+        with_query_parameter(resolved_poll_url, "response_format", "b64_json")
+        if resolved_poll_url
+        else task_status_endpoint(args.base_url, task_id, "b64_json")
+    )
     last_status = first_status
     status_history: list[dict[str, str]] = []
     append_status_change(status_history, last_status, now_fn)
     poll_count = 0
     notes = ["remote_task_pending"]
+    if resolved_poll_url:
+        notes.append("remote_poll_url_used")
+    if poll_interval_seconds is not None:
+        notes.append("remote_poll_interval_used")
     first_query = True
 
     timing["pending_poll_started_at"] = now_fn()
@@ -327,7 +393,14 @@ def resolve_async_response(
         write_result_checkpoint(run_dir, task_id, first_status, "remote_pending", timing)
     try:
         return poll_remote_task(
-            args, task_id, first_status, api_key_value, request_started, timing,
+            args,
+            task_id,
+            first_status,
+            api_key_value,
+            request_started,
+            timing,
+            poll_url=response_poll_url(response, args.base_url),
+            poll_interval_seconds=response_poll_interval_seconds(response),
         )
     except RemoteTaskError as error:
         if run_dir is not None:
