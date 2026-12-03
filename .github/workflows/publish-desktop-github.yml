@@ -1,0 +1,68 @@
+name: Publish Fmage Desktop on GitHub
+on:
+  push:
+    tags: ['fmage-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install image support for offline verification
+        run: python -m pip install Pillow
+      - name: Verify source package and standalone construction
+        run: python -m unittest discover -s tests -p 'test_desktop_*.py'
+      - name: Test GitHub version reminders
+        run: node --test tests/deepseek_release_check.test.mjs tests/deepseek_config_api.test.mjs tests/deepseek_settings_client.test.mjs
+      - name: Build and verify this tagged release
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^fmage-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Expected fmage-vX.Y.Z'; exit 1; }
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+          if (`fmage-v${manifest.version}` !== process.env.GITHUB_REF_NAME) {
+            throw new Error('The Git tag must match the root package version');
+          }
+          NODE
+          python scripts/build_desktop_npm.py --version "${GITHUB_REF_NAME#fmage-v}" --out "$RUNNER_TEMP/package"
+          mkdir "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/package"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/dist"
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP"/dist/*.tgz -C "$RUNNER_TEMP/unpacked"
+          python "$GITHUB_WORKSPACE/scripts/smoke_desktop_npm.py" --package "$RUNNER_TEMP/unpacked/package"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-package
+          path: ${{ runner.temp }}/dist/*.tgz
+          if-no-files-found: error
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: github-fmage-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-package
+          path: dist
+      - name: Publish a GitHub release with the verified installation archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.tgz --repo "$GITHUB_REPOSITORY" --verify-tag --title "Fmage ${GITHUB_REF_NAME#fmage-v}" --generate-notes --latest

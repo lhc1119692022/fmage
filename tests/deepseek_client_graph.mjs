@@ -3,21 +3,27 @@
 // client-module graph row the shell can load. Caller supplies a temporary dir.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [anchor, installedProfile, temp] = process.argv.slice(2);
-assert(anchor && installedProfile && temp, 'Pass CLI package.json anchor, installed profile, empty temporary directory');
+const [anchor, installedProfile, temp, fixtureMode] = process.argv.slice(2);
+assert(anchor && installedProfile && temp, 'Pass CLI anchor, installed profile (or installed package with --package), empty temporary directory');
 const require = createRequire(anchor);
 const boot = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-app-boot')));
-const installed = boot.loadProfileDirectory('dsh', installedProfile, anchor);
-const layer = installed.layers.find(l => l.packageName === 'dsh-fmage');
-assert(layer, 'Installed Fmage bundle is not enabled');
+let packageDir = installedProfile;
+if (fixtureMode !== '--package') {
+  const installed = boot.loadProfileDirectory('dsh', installedProfile, anchor);
+  const layer = installed.layers.find(l => l.packageName === 'dsh-fmage');
+  assert(layer, 'Installed Fmage bundle is not enabled');
+  packageDir = layer.packageDir;
+}
 const profile = join(temp, 'profiles/desktop');
 const target = join(profile, 'node_modules/dsh-fmage');
 mkdirSync(target, { recursive: true });
-cpSync(layer.packageDir, target, { recursive: true });
+cpSync(realpathSync(packageDir), target, { recursive: true });
+const manifest = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'));
+assert.equal(manifest.name, 'dsh-fmage');
 writeFileSync(join(profile, 'package.json'), JSON.stringify({ private: true,
   dependencies: { 'dsh-fmage': 'file:./node_modules/dsh-fmage' },
   dsh: { profile: { bundles: ['dsh-fmage'] } },
@@ -38,8 +44,9 @@ try {
   const graph = ctx.clientModules.graph();
   const row = graph.entries.find(entry => entry.id === 'dsh-fmage');
   assert(row, `Fmage has no client-module row; graph ids: ${graph.entries.map(e => e.id).join(', ')}`);
-  assert.equal(ctx.clientModules.clientPath('dsh-fmage'), join(target, 'client.js'));
-  console.log(JSON.stringify({ clientModuleRow: row.id, inject: row.inject ?? [], bundle: 'client.js' }));
+  const client = manifest.exports['./client'];
+  assert.equal(ctx.clientModules.clientPath('dsh-fmage'), join(target, client));
+  console.log(JSON.stringify({ clientModuleRow: row.id, inject: row.inject ?? [], bundle: client }));
 } finally {
   await ctx?.fiber.dispose();
 }

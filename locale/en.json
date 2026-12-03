@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Fmage",
+    "description": "Generate and edit images in DeepSeek Harness. Configure a provider in Fmage settings first. Fmage prefers Desktop’s bundled Python; some image features require Pillow."
+  }
+}

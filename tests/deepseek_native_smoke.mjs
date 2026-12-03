@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
-import { unlinkSync } from 'node:fs';
+import { readFileSync, unlinkSync } from 'node:fs';
 
 const [runtime, target] = process.argv.slice(2);
 assert(runtime && target, 'Pass installed app.asar/dsh and a temporary built plugin directory');
@@ -33,11 +33,12 @@ const ctx = {
 };
 ctx.root = ctx;
 try {
-  const plugin = await import(pathToFileURL(join(target, 'index.mjs')).href);
+  const manifest = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'));
+  const plugin = await import(pathToFileURL(join(target, manifest.exports['.'])).href);
   await plugin.apply(ctx);
   const catalog = await provider.list();
-  assert.equal(catalog.length, 7);
-  for (const name of ['fmage-direct', 'fmage-svg', 'fmage-gif']) {
+  assert.equal(catalog.length, 8);
+  for (const name of ['fmage-direct', 'fmage-svg', 'fmage-gif', 'fmage-seedream-layers']) {
     assert.equal(catalog.find(s => s.name === name).invocation.modelInvocable, false);
   }
   for (const candidate of catalog) {
@@ -45,7 +46,8 @@ try {
     assert(skill.content.includes('DeepSeek Harness 桌面版适配'));
     assert(!skill.content.includes('$fmage'));
   }
-  assert.equal(tools.size, 10);
+  assert.equal(tools.size, 11);
+  assert(tools.has('mcp__Fmage__decompose_image'));
   assert(tools.has('mcp__Fmage__generate_image'));
   assert(tools.has('mcp__Fmage__generate_svg'));
   assert(tools.has('mcp__Fmage__generate_gif'));

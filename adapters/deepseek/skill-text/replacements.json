@@ -1,0 +1,12 @@
+[
+  ["mcp__Fmage.", "mcp__Fmage__"],
+  ["$fmage", "/fmage"],
+  ["`/Fmage 直传生图`", "`/fmage-direct`"],
+  ["`/Fmage SVG`", "`/fmage-svg`"],
+  ["`/Fmage GIF`", "`/fmage-gif`"],
+  ["`/Fmage SD分层`", "`/fmage-seedream-layers`"],
+  ["`view_image`", "the host's image inspection tool"],
+  ["config/workflows.example.json", "../../config/workflows.example.json"],
+  ["config/providers.example.json", "../../config/providers.example.json"],
+  ["fmage:fmage", "fmage"]
+]

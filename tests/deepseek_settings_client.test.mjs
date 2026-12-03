@@ -11,12 +11,12 @@ const DSH = process.env.FMAGE_DSH_SOURCE || 'D:/deepseek-harness';
 const reactDom = join(DSH, 'node_modules/.pnpm/react-dom@18.3.1_react@18.3.1/node_modules/react-dom');
 const available = existsSync(reactDom);
 
-function loadClient(requireFrom) {
+function loadClient(requireFrom, globals = {}) {
   let registered;
   const source = readFileSync(new URL('../adapters/deepseek/client.js', import.meta.url), 'utf8');
   const style = { dataset: {}, remove() {} };
   const document = { querySelector: () => null, createElement: () => style, head: { append() {} } };
-  vm.runInNewContext(source, { window: { __ModuleLoader__: { load: entry => { registered = entry; } } }, document });
+  vm.runInNewContext(source, { window: { localStorage: globals.localStorage, __ModuleLoader__: { load: entry => { registered = entry; } } }, document, ...globals });
   assert.equal(registered.id, 'dsh-fmage');
   const primitives = {
     Button: ({ children, ...props }) => requireFrom('react').createElement('button', props, children),
@@ -25,7 +25,7 @@ function loadClient(requireFrom) {
   return { plugin: registered.factory(id => id === '@deepseek-ai/dsh-client-ui-primitives' ? primitives : requireFrom(id)), style };
 }
 
-test('client.js parses cleanly, matches zh/en locale keys and renders settings without DSH checkout', () => {
+test('client.js parses cleanly, matches zh/en locale keys and renders settings without DSH checkout', async () => {
   let stateHook = initial => [typeof initial === 'function' ? initial() : initial, () => {}];
   const reactStub = {
     Fragment: Symbol('Fragment'),
@@ -35,7 +35,15 @@ test('client.js parses cleanly, matches zh/en locale keys and renders settings w
     useCallback: fn => fn,
     useRef: current => ({ current }),
   };
-  const { plugin, style } = loadClient(id => (id === 'react' ? reactStub : {}));
+  let outcome = 'current', calls = 0, mountedEffect, captureEffect = false;
+  const preferences = new Map();
+  const localStorage = { getItem: k => preferences.get(k) ?? null, setItem: (k, v) => preferences.set(k, v) };
+  reactStub.useEffect = fn => { if (captureEffect) mountedEffect = fn; };
+  const { plugin, style } = loadClient(id => (id === 'react' ? reactStub : {}), { AbortController, localStorage, fetch: async (url, opts) => {
+    assert.equal(url, 'api/fmage.version'); assert.equal(opts.method, 'POST'); calls++;
+    if (outcome === null) throw Error('offline');
+    return Response.json({ status: outcome, repository: 'lhc1119692022/fmage', installSpec: 'github:lhc1119692022/fmage', installed: '1.0.0', latest: '1.1.0' });
+  } });
   let dictionaries; let component;
   const ctx = {
     effect: fn => fn(),
@@ -81,6 +89,36 @@ test('client.js parses cleanly, matches zh/en locale keys and renders settings w
   assert.match(serialized, /在输入栏显示生图胶囊/);
   assert.match(serialized, /导出副本（不含密钥）/);
   assert.match(serialized, /从外部 providers\.json 副本应用到本机/);
+  const notice = loadedTree.children[0].children.find(node => node?.type?.name === 'ReleaseNotice');
+  const states = []; let index = 0;
+  stateHook = initial => {
+    const i = index++;
+    if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial;
+    return [states[i], val => { states[i] = val; }];
+  };
+  const render = () => { index = 0; return notice.type(notice.props); };
+  captureEffect = true;
+  const initial = render();
+  const toggle = initial.children[0].children[1].children[0].props;
+  assert.equal(toggle.checked, true);
+  const unmount = mountedEffect();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 1);
+  assert.match(render().children[2].children[0], /本地版本： 1\.0\.0.*已是 GitHub 最新稳定版/);
+  toggle.onChange(); unmount(); states.length = 0;
+  assert.equal(render().children[0].children[1].children[0].props.checked, false);
+  mountedEffect(); assert.equal(calls, 1);
+  for (const [status, expected] of [
+    ['update', /1\.0\.0 → 1\.1\.0.*卸载.*添加插件.*github:lhc1119692022\/fmage/],
+    ['current', /已是 GitHub 最新稳定版/],
+    ['unpublished', /本地版本： 1\.0\.0.*尚未找到公开发布的稳定版.*lhc1119692022\/fmage/],
+    [null, /暂时无法核实版本/],
+  ]) {
+    outcome = status;
+    await render().children[0].children[0].props.onClick();
+    assert.match(render().children[2].children[0], expected);
+  }
+  assert.equal(calls, 5);
 });
 
 test('settings prepends new providers at top, exposes per-model stream=true, and pill switches provider+model', async () => {

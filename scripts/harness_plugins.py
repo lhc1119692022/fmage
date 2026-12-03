@@ -36,19 +36,12 @@ from runtime_store import (  # noqa: E402
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = ("fmage", "fmage-direct", "fmage-config", "fmage-workflow", "fmage-image-regression", "fmage-svg", "fmage-gif", "fmage-seedream-layers")
-DESCRIPTIONS = {
-    "fmage": "Fmage 图片生成与编辑：理解并扩写本次提示词，支持参考图、批量图片及指定模型。仅用于用户要求交付图片时；直传请求使用 fmage-direct。",
-    "fmage-direct": "Fmage 直传生图：仅在用户明确选择此入口时使用。保留提示词原文，不扩写、不翻译、不润色，只提取明确的交付参数。",
-    "fmage-config": "Fmage 配置：显示或打开 providers.json，按用户要求配置平台、模型或工作流；不显示密钥，也不发起生图。",
-    "fmage-workflow": "Fmage 工作流：运行已配置的 RunningHub 工作流、查询进度和取回图片。入口附带图片时按默认工作流执行，不额外要求提示词。",
-    "fmage-image-regression": "Fmage 图片退步：对本地图片执行固定的缩小、模糊与单色噪点处理；通过 regress_image 一次完成，不调用创意生图模型。",
-    "fmage-svg": "Fmage SVG：仅在用户明确选择此入口时使用。通过 generate_svg 用 gpt-image-2.6 生成单个静态 SVG 矢量图。",
-    "fmage-gif": "Fmage GIF：仅在用户明确选择此入口时使用。通过 generate_gif 用 gpt-image-2.6 生成单个 GIF 动图。",
-    "fmage-seedream-layers": "Fmage SD分层：仅在用户明确选择此入口时使用。通过 decompose_image 将一张图拆为底图、透明 PNG 图层及定位元数据。",
-}
-# Entries the model must never select on its own; only the user invokes them.
-EXPLICIT_ONLY_SKILLS = frozenset({"fmage-direct", "fmage-svg", "fmage-gif", "fmage-seedream-layers"})
+DESKTOP_SOURCE = ROOT / 'adapters/deepseek'
+CATALOG = json.loads((DESKTOP_SOURCE / 'skills.json').read_text(encoding='utf-8'))
+SKILLS = tuple(skill['name'] for skill in CATALOG)
+DESCRIPTIONS = {skill['name']: skill['description'] for skill in CATALOG}
+EXPLICIT_ONLY_SKILLS = frozenset(skill['name'] for skill in CATALOG if not skill['modelInvocable'])
+SKILL_REPLACEMENTS = json.loads((DESKTOP_SOURCE / 'skill-text/replacements.json').read_text(encoding='utf-8'))
 RUNTIME_SCRIPTS = (
     "banana_models.py", "gemini_generate_content_transport.py",
     "midjourney_transport.py", "transport_common.py",
@@ -100,15 +93,9 @@ def json_bytes(value: object) -> bytes:
 
 
 def adapt(text: str) -> str:
-    text = text.replace("mcp__Fmage.", "mcp__Fmage__")
-    text = re.sub(r"\$fmage([a-z-]*)", r"/fmage\1", text)
-    text = text.replace("`/Fmage 直传生图`", "`/fmage-direct`")
-    text = text.replace("`/Fmage SVG`", "`/fmage-svg`").replace("`/Fmage GIF`", "`/fmage-gif`")
-    text = text.replace("`/Fmage SD分层`", "`/fmage-seedream-layers`")
-    text = text.replace("`view_image`", "the host's image inspection tool")
-    text = text.replace("config/workflows.example.json", "../../config/workflows.example.json")
-    text = text.replace("config/providers.example.json", "../../config/providers.example.json")
-    return text.replace("fmage:fmage", "fmage")
+    for source, desktop in SKILL_REPLACEMENTS:
+        text = text.replace(source, desktop)
+    return text
 
 
 def skill_text(name: str) -> str:
@@ -117,29 +104,13 @@ def skill_text(name: str) -> str:
     if not match:
         raise ValueError(f"Missing skill frontmatter: {name}")
     body = adapt(source[match.end():])
-    prelude = (
-        "# DeepSeek Harness 桌面版适配\n\n"
-        "工具名使用 mcp__Fmage__ 前缀，例如 mcp__Fmage__generate_image、mcp__Fmage__edit_image。\n"
-        "只使用当前请求选择的入口；/fmage-direct 或用户明确说“Fmage 直传生图”才选择直传；"
-        "/fmage-svg、/fmage-gif 或用户明确说“Fmage SVG”“Fmage GIF”才使用 generate_svg、generate_gif。"
-        "/fmage-seedream-layers 或用户明确选择“Fmage SD分层”才使用 decompose_image，"
-        "不要为该入口加载普通生图或直传技能。"
-        "普通生图使用 fmage。命令的展示名称以当前宿主的技能菜单为准。\n"
-        "附件使用宿主给出的可读取本地路径；若只有附件标识，先用宿主的附件能力解析路径，"
-        "不得把标识当作文件路径。输出使用工具返回的图片和文件链接；不能预览时交付实际保存路径。\n"
-        "提供商配置位于 DeepSeek 自己的数据目录（默认 `~/.dsh/fmage/providers.json`）；"
-        "`FMAGE_CONFIG` 可指定其他文件。\n\n"
-    )
+    prelude = (DESKTOP_SOURCE / 'skill-text/prelude.md').read_text(encoding='utf-8') + '\n'
     # Annotations exist only with the Desktop sidebar, so their rules ship here.
     annotations = ROOT / "adapters/deepseek/skill-annotations" / f"{name}.md"
     if annotations.is_file():
         prelude += annotations.read_text(encoding="utf-8") + "\n"
     if name == "fmage-image-regression":
-        body = (
-            "# Fmage 图片退步\n\n回复“处理中。”，将附件的绝对本地路径作为 image 参数，调用 regress_image 一次。\n"
-            "该工具执行固定本地像素处理，不调用生图服务。成功后展示返回的结果路径和图片。"
-            "失败立即停止并报告错误，不重试、不调用 generate_image/edit_image，也不额外运行脚本。\n"
-        )
+        body = (DESKTOP_SOURCE / 'skill-text/image-regression.md').read_text(encoding='utf-8')
     return (
         f"---\nname: {name}\ndescription: {json.dumps(DESCRIPTIONS[name], ensure_ascii=False)}\n"
         f"user-invocable: true\ndisable-model-invocation: {'true' if name in EXPLICIT_ONLY_SKILLS else 'false'}\n"
@@ -147,21 +118,21 @@ def skill_text(name: str) -> str:
     )
 
 
-def payload() -> dict[str, bytes]:
+def payload(*, npm_version: str | None = None) -> dict[str, bytes]:
+    if npm_version is not None and not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", npm_version):
+        raise ValueError("npm release version must be a stable X.Y.Z without leading zeroes")
     files: dict[str, bytes] = {}
     for directory, names in (("mcp", ("server.mjs", "workflows.mjs", "timeout-policy.mjs", "retry-policy.mjs", "seedream-models.mjs")),
                              ("scripts", RUNTIME_SCRIPTS), ("config", CONFIG_FILES)):
         for name in names:
             files[f"{directory}/{name}"] = (ROOT / directory / name).read_bytes()
     files["skills/fmage-image-regression/scripts/degrade_image.py"] = (ROOT / "skills/fmage-image-regression/scripts/degrade_image.py").read_bytes()
-    catalog = []
     for name in SKILLS:
         files[f"skills/{name}/SKILL.md"] = skill_text(name).encode("utf-8")
-        catalog.append({"name": name, "description": DESCRIPTIONS[name], "modelInvocable": name not in EXPLICIT_ONLY_SKILLS})
         for path in sorted((ROOT / "skills" / name / "references").glob("*.md")):
             files[f"skills/{name}/references/{path.name}"] = adapt(path.read_text(encoding="utf-8")).encode("utf-8")
-    version = read_json(ROOT / ".codex-plugin/plugin.json")["version"]
-    files["package.json"] = json_bytes({
+    version = npm_version if npm_version is not None else read_json(ROOT / ".codex-plugin/plugin.json")["version"]
+    manifest = {
         "name": "dsh-fmage", "version": version,
         "description": "Fmage：图片生成、直传生图、Fmage SD分层、SVG 与 GIF 生成、图片退步、RunningHub 工作流与配置；DeepSeek Harness 桌面版专用。",
         "type": "module", "main": "index.mjs",
@@ -169,18 +140,45 @@ def payload() -> dict[str, bytes]:
         # dsh.client publishes the settings page into the Desktop/Web client module graph.
         "dsh": {"bundle": {"patch": "./cordis.patch.yml"}, "client": {"platform": "web"}},
         "peerDependencies": {"@deepseek-ai/dsh-skill": DEEPSEEK_PEER_VERSIONS, "@deepseek-ai/dsh-mcp-client": DEEPSEEK_PEER_VERSIONS, "@deepseek-ai/cordis": "~4.0.4"},
-    })
-    files["cordis.patch.yml"] = b'- insert:\n    - id: fmage\n      name: dsh-fmage\n'
+    }
+    files["cordis.patch.yml"] = (ROOT / 'cordis.patch.yml').read_bytes()
     for name in ("index.mjs", "config-api.mjs", "annotation-api.mjs", "originals-api.mjs", "client.js"):
         files[name] = (ROOT / "adapters/deepseek" / name).read_bytes()
-    files["catalog.json"] = json_bytes(catalog)
-    files["mcp/launch.mjs"] = (ROOT / "adapters/launch.mjs").read_bytes()
+    files["catalog.json"] = json_bytes(CATALOG)
+    files["desktop-python.mjs"] = (ROOT / "adapters/deepseek/desktop-python.mjs").read_bytes()
+    launcher = "adapters/launch.mjs" if npm_version is None else "adapters/deepseek/npm-launch.mjs"
+    files["mcp/launch.mjs"] = (ROOT / launcher).read_bytes()
+    if npm_version is not None:
+        # Cordis is supplied by the host (4.1.x on current Desktop); do not install
+        # a second Host framework or run any package installation scripts.
+        manifest["peerDependencies"]["@deepseek-ai/cordis"] = "^4.0.4"
+        manifest["engines"] = {"dsh": DEEPSEEK_PEER_VERSIONS}
+        manifest["publishConfig"] = {"access": "public", "registry": "https://registry.npmjs.org/"}
+        manifest["repository"] = {"type": "git", "url": "git+https://github.com/lhc1119692022/fmage.git"}
+        manifest["icon"] = "./icon.svg"
+        manifest["exports"].update({"./icon": "./icon.svg", "./locale/*.json": "./locale/*.json"})
+        files["icon.svg"] = (ROOT / "assets/fmage-icon.svg").read_bytes()
+        for lang in ("en", "zh"):
+            locale_file = f"locale/{lang}.json"
+            files[locale_file] = (ROOT / locale_file).read_bytes()
+        files["README.md"] = (
+            "# Fmage for DeepSeek Harness Desktop\n\n"
+            "在插件管理器的「添加插件」中输入 `github:lhc1119692022/fmage`，然后在 Fmage 设置中配置自己的提供商和 API Key。"
+            "运行 Python 图像工具时优先使用桌面版附带的 Python；若宿主未提供，请安装 Python 3 并按需安装 Pillow。"
+            "遇到 GitHub 新版提醒，可卸载插件并用同一仓库简写重新安装。提供商配置独立于安装目录。\n\n"
+            "Install `github:lhc1119692022/fmage` from Plugins → Add plugin. Configure your own provider and API key in Fmage settings. "
+            "Desktop’s bundled Python is preferred. If unavailable, install Python 3; some features require Pillow. "
+            "For a newer GitHub release, remove and reinstall using the same repository shorthand. Provider settings are stored outside the package.\n"
+        ).encode("utf-8")
+        manifest["files"] = sorted([*files, ".fmage-build.json"])
+    files["package.json"] = json_bytes(manifest)
     digest = hashlib.sha256()
     for name, data in sorted(files.items()):
         digest.update(name.encode() + b"\0" + data)
     # Record the owned paths so a later build can delete files it stops shipping.
     files[".fmage-build.json"] = json_bytes({
         "host": "deepseek", "version": version, "sha256": digest.hexdigest(), "files": sorted(files),
+        **({"distribution": "npm"} if npm_version is not None else {}),
     })
     return files
 

@@ -247,6 +247,11 @@ window.__ModuleLoader__.load({
 .fmg-ann-drop{position:absolute;inset:8px;display:flex;align-items:center;justify-content:center;border:1.5px dashed #3e63dd;border-radius:12px;background:rgba(62,99,221,.06);color:#3e63dd;font-size:13px;z-index:10;pointer-events:none}
 `;
     const zh = {
+      releaseCheck: '检查新版', releaseChecking: '检查中…', releaseAuto: '打开设置时检查新版',
+      releasePrivacy: '从 GitHub Releases 检查 lhc1119692022/fmage 的最新稳定版。',
+      releaseUpdate: '发现新版：', releaseHow: '等生成任务结束后，在插件管理器卸载旧版，再到「添加插件」输入：',
+      releaseCurrent: '已是 GitHub 最新稳定版。', releaseAhead: '本地版本高于 GitHub 最新稳定版：', releaseInstalled: '本地版本：',
+      releaseUnpublished: '尚未找到公开发布的稳定版：', releaseUnavailable: '暂时无法核实版本，请稍后再试。',
       nav: 'Fmage 生图', title: 'Fmage 生图',
       tabProviders: '提供商', tabWorkflows: '工作流', tabSettings: '设置',
       groupDisplay: '界面', groupPaths: '目录', groupRetry: '重试', groupGeneration: '生成', groupTransfer: '配置副本与本机应用',
@@ -342,6 +347,11 @@ window.__ModuleLoader__.load({
       invalidJson: '{name} 的输入映射不是有效 JSON', confirmRemove: '移除“{name}”？保存后生效。',
     };
     const en = {
+      releaseCheck: 'Check for updates', releaseChecking: 'Checking…', releaseAuto: 'Check when opening settings',
+      releasePrivacy: 'Checks GitHub Releases for the latest stable release of lhc1119692022/fmage.',
+      releaseUpdate: 'New version:', releaseHow: 'After active jobs finish, uninstall the old plugin and enter this in Add plugin:',
+      releaseCurrent: 'On the latest stable GitHub release.', releaseAhead: 'Local version is ahead of the latest stable GitHub release:', releaseInstalled: 'Installed version:',
+      releaseUnpublished: 'No public stable release found for:', releaseUnavailable: 'Unable to verify the version. Try again later.',
       nav: 'Fmage images', title: 'Fmage images',
       tabProviders: 'Providers', tabWorkflows: 'Workflows', tabSettings: 'Settings',
       groupDisplay: 'Interface', groupPaths: 'Folders', groupRetry: 'Retry', groupGeneration: 'Generation', groupTransfer: 'Config copy & local apply',
@@ -991,6 +1001,78 @@ window.__ModuleLoader__.load({
         prepend: row => { setDraft(d => ({ ...d, [field]: [row, ...d[field]] })); setDirty(true); },
       };
     }
+    function releaseMessage(result, t) {
+      if (!result) return '';
+      const installed = result.installed ? `${t('releaseInstalled')} ${result.installed} · ` : '';
+      switch (result.status) {
+        case 'update':
+          return `${t('releaseUpdate')} ${result.installed} → ${result.latest}. ${t('releaseHow')} ${result.installSpec}`;
+        case 'current':
+          return installed + t('releaseCurrent');
+        case 'ahead':
+          return `${t('releaseAhead')} ${result.installed} > ${result.latest}`;
+        case 'unpublished':
+          return `${installed}${t('releaseUnpublished')} ${result.repository}`;
+        default:
+          return installed + t('releaseUnavailable');
+      }
+    }
+
+    function ReleaseNotice({ t }) {
+      const preferenceKey = 'dsh-fmage:check-releases-on-settings';
+      const [auto, setAuto] = useState(() => {
+        try {
+          // Preserve an earlier opt-out when migrating the release source.
+          const saved = window.localStorage.getItem(preferenceKey) ?? window.localStorage.getItem('dsh-fmage:check-npm-on-settings');
+          return saved !== '0';
+        } catch {
+          return true;
+        }
+      });
+      const [result, setResult] = useState(null);
+      const [busy, setBusy] = useState(false);
+      const active = useRef(null);
+      const check = useCallback(async () => {
+        if (active.current) return;
+        const task = new AbortController();
+        active.current = task;
+        setBusy(true);
+        try {
+          const data = await request('api/fmage.version', { method: 'POST', signal: task.signal });
+          if (!task.signal.aborted) setResult(data ?? { status: 'unavailable' });
+        } catch {
+          if (!task.signal.aborted) setResult({ status: 'unavailable' });
+        } finally {
+          if (active.current === task) {
+            active.current = null;
+            setBusy(false);
+          }
+        }
+      }, []);
+      useEffect(() => {
+        if (auto) void check();
+        return () => {
+          active.current?.abort();
+          active.current = null;
+        };
+      }, [auto, check]);
+      const toggle = () => {
+        const enabled = !auto;
+        try {
+          window.localStorage.setItem(preferenceKey, enabled ? '1' : '0');
+        } catch { /* Keep the preference in memory if storage is unavailable. */ }
+        setBusy(false);
+        setAuto(enabled);
+      };
+      const message = releaseMessage(result, t);
+      return h('div', { className: 'fmg-effective' },
+        h('div', { className: 'fmg-effective-row' },
+          h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: check }, t(busy ? 'releaseChecking' : 'releaseCheck')),
+          h('label', { className: 'fmg-toggle-item' }, h('input', { type: 'checkbox', style: { width: 'auto' }, checked: auto, onChange: toggle }), t('releaseAuto'))),
+        h('p', { className: 'fmg-hint' }, t('releasePrivacy')),
+        h('span', { role: 'status', 'aria-live': 'polite' }, message));
+    }
+
     function FmageSection({ t }) {
       const [view, setView] = useState(null);
       const [draft, setDraft] = useState(null);
@@ -1311,6 +1393,7 @@ window.__ModuleLoader__.load({
         // Title, effective config summary, and tabs stay outside the scroll region.
         h('div', { className: 'fmg-top' },
           h('h3', { id: 'fmg-title' }, t('title')),
+          h(ReleaseNotice, { t }),
           h('div', { className: 'fmg-effective', 'data-config-source': view.config_source || 'host-default' },
             h('div', { className: 'fmg-effective-row' },
               h('span', { className: 'fmg-effective-label' }, t('effectivePath')),

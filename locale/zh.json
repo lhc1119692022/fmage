@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Fmage",
+    "description": "在 DeepSeek Harness 中生成和编辑图片。首次使用请在 Fmage 设置中配置提供商。优先使用桌面版自带 Python；部分图像功能需要 Pillow。"
+  }
+}

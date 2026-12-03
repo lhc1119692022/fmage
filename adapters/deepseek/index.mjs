@@ -7,13 +7,22 @@ import { join } from 'node:path';
 import { BUNDLED_SKILL_RANK } from '@deepseek-ai/dsh-skill';
 import * as mcpClient from '@deepseek-ai/dsh-mcp-client';
 
+import { portablePython } from './desktop-python.mjs';
 import { createConfigApi, registerConfigRoutes } from './config-api.mjs';
 import { createAnnotationApi, registerAnnotationRoutes } from './annotation-api.mjs';
 import { createOriginalsApi, registerOriginalRoutes } from './originals-api.mjs';
 
 export const name = 'fmage';
 export const inject = ['skills', 'tools'];
-const root = fileURLToPath(new URL('./', import.meta.url));
+// The Git package exports adapters/deepseek/index.mjs; built packages export
+// index.mjs beside their manifest. Resolve our own package, never walk up from
+// a profile or rely on the working directory to find a checkout.
+const packageUrl = import.meta.resolve('dsh-fmage/package.json');
+const rootUrl = new URL('./', packageUrl);
+const root = fileURLToPath(rootUrl);
+const sourceLayout = new URL('./', import.meta.url).href !== rootUrl.href;
+const sourceLauncher = fileURLToPath(new URL('./npm-launch.mjs', import.meta.url));
+const catalogFile = sourceLayout ? join(root, 'adapters', 'deepseek', 'skills.json') : join(root, 'catalog.json');
 // This host owns its data directory and tells the MCP server where it is;
 // FMAGE_CONFIG is the sole explicit override and must match mcp/server.mjs.
 const dataHome = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'fmage');
@@ -49,20 +58,21 @@ function readLocalRuntimeTarget() {
 }
 
 function resolveHostMcpLaunch(buildMeta) {
-  const target = readLocalRuntimeTarget();
+  const standalone = sourceLayout || buildMeta.distribution === 'npm';
+  const target = standalone ? null : readLocalRuntimeTarget();
   const explicitNode = typeof process.env.FMAGE_NODE === 'string' ? process.env.FMAGE_NODE.trim() : '';
   const targetNode = typeof target?.node === 'string' ? target.node.trim() : '';
   const command = (explicitNode && existsSync(explicitNode))
     ? explicitNode
     : (targetNode && existsSync(targetNode))
       ? targetNode
-      : (!process.versions.electron && existsSync(process.execPath))
+      : ((standalone || !process.versions.electron) && existsSync(process.execPath))
         ? process.execPath
         : 'node';
 
   const explicitPython = typeof process.env.FMAGE_PYTHON === 'string' ? process.env.FMAGE_PYTHON.trim() : '';
   const targetPython = typeof target?.python === 'string' ? target.python.trim() : '';
-  const python = explicitPython || (targetPython && existsSync(targetPython) ? targetPython : '');
+  const python = explicitPython || (targetPython && existsSync(targetPython) ? targetPython : portablePython());
 
   // Only bind to the external immutable runtime store when it matches this exact build
   // (isolated probes or standalone tgz installs always stay self-contained in `root`).
@@ -76,30 +86,31 @@ function resolveHostMcpLaunch(buildMeta) {
   const env = {
     FMAGE_DATA_HOME: dataHome,
     FMAGE_SIDEBAR: '1',
+    ...(process.versions.electron && command === process.execPath ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
     ...(explicitConfig ? { FMAGE_CONFIG: explicitConfig } : {}),
     ...(python ? { FMAGE_PYTHON: python } : {}),
     ...(runtimeDir ? { FMAGE_RUNTIME_DIR: runtimeDir } : {}),
   };
   return {
     command,
-    args: runtimeDir ? [join(runtimeDir, 'mcp', 'server.mjs')] : [join(root, 'mcp', 'launch.mjs')],
+    args: runtimeDir ? [join(runtimeDir, 'mcp', 'server.mjs')] : [sourceLayout ? sourceLauncher : join(root, 'mcp', 'launch.mjs')],
     cwd: runtimeDir || root,
     env,
   };
 }
 
 export async function apply(ctx) {
-  const buildMeta = JSON.parse(readFileSync(join(root, '.fmage-build.json'), 'utf8'));
+  const marker = sourceLayout ? fileURLToPath(packageUrl) : join(root, '.fmage-build.json');
+  const buildMeta = JSON.parse(readFileSync(marker, 'utf8'));
   const { version, sha256 } = buildMeta;
   ctx.skills.registerProvider(control => {
-    const marker = join(root, '.fmage-build.json');
     const changed = () => control.invalidate();
     watchFile(marker, { interval: 1500, persistent: false }, changed);
     control.signal.addEventListener('abort', () => unwatchFile(marker, changed), { once: true });
     return {
       name: 'fmage-desktop',
       async list() {
-        const catalog = JSON.parse(await readFile(join(root, 'catalog.json'), 'utf8'));
+        const catalog = JSON.parse(await readFile(catalogFile, 'utf8'));
         return catalog.map(skill => ({
           name: skill.name, description: skill.description,
           invocation: { modelInvocable: skill.modelInvocable, userInvocable: true },
@@ -111,6 +122,10 @@ export async function apply(ctx) {
       async get(candidate, options) {
         const { rank, locator, ...summary } = candidate;
         const text = await readFile(locator, { encoding: 'utf8', signal: options.signal });
+        if (sourceLayout) {
+          const { sourceContent } = await import('./source-skills.mjs');
+          return { ...summary, content: await sourceContent(candidate.name, text, options.signal) };
+        }
         return { ...summary, content: text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '') };
       },
     };
@@ -131,6 +146,12 @@ export async function apply(ctx) {
     registerAnnotationRoutes(scope, createAnnotationApi(dataHome));
     registerOriginalRoutes(scope, createOriginalsApi(dataHome));
   });
+  // The private updater alone consumes heartbeat receipts. Never write runtime
+  // state into a standalone installation (it may be immutable or shared).
+  if (sourceLayout || buildMeta.distribution === 'npm') {
+    ctx.logger.info(`Fmage ${version}: native skills and MCP tools loaded`);
+    return;
+  }
   const receipt = join(root, '.fmage-runtime.json');
   const loadedAt = new Date().toISOString();
   const skillCount = JSON.parse(readFileSync(join(root, 'catalog.json'), 'utf8')).length;

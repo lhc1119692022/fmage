@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   createConfigApi, maskSecret, ConfigError, registerConfigRoutes,
-  CONFIG_ROUTE, REVEAL_ROUTE, MODELS_ROUTE, EXPORT_ROUTE, IMPORT_ROUTE,
+  CONFIG_ROUTE, REVEAL_ROUTE, MODELS_ROUTE, EXPORT_ROUTE, IMPORT_ROUTE, VERSION_ROUTE,
   DEFAULT_RETRY_COUNT, MAX_RETRY_COUNT, COMPLEXITY_LEVELS,
   SEEDREAM_TRANSPORTS,
 } from '../adapters/deepseek/config-api.mjs';
@@ -290,13 +290,23 @@ test('missing config file reads as empty and save creates it', async t => {
 });
 
 test('fetch routes answer JSON and map errors to status codes', async t => {
-  const { api } = await fixture(t, base());
+  const { path } = await fixture(t, base());
+  const api = createConfigApi(path, { fetch: async url => {
+    assert.equal(url, 'https://api.github.com/repos/lhc1119692022/fmage/releases/latest');
+    return new Response(null, { status: 404 });
+  } });
   const routes = new Map();
   registerConfigRoutes({ connection: { fetch: { register: r => { routes.set(r.path, r); return async () => {}; } } } }, api);
-  assert.deepEqual([...routes.keys()], [CONFIG_ROUTE, REVEAL_ROUTE, MODELS_ROUTE, EXPORT_ROUTE, IMPORT_ROUTE]);
+  assert.deepEqual([...routes.keys()], [CONFIG_ROUTE, REVEAL_ROUTE, MODELS_ROUTE, EXPORT_ROUTE, IMPORT_ROUTE, VERSION_ROUTE]);
   const get = await routes.get(CONFIG_ROUTE).fetch(new Request('http://h' + CONFIG_ROUTE));
   assert.equal(get.status, 200);
   assert.equal(get.headers.get('cache-control'), 'no-store');
+  const release = await routes.get(VERSION_ROUTE).fetch(new Request('http://h' + VERSION_ROUTE, { method: 'POST' }));
+  assert.equal(release.headers.get('cache-control'), 'no-store');
+  const checked = await release.json();
+  assert.equal(checked.status, 'unpublished');
+  assert.equal(checked.installSpec, 'github:lhc1119692022/fmage');
+  assert.ok(checked.installed);
   const stale = await routes.get(CONFIG_ROUTE).fetch(new Request('http://h' + CONFIG_ROUTE, { method: 'PUT', body: JSON.stringify({ revision: 'x', changes: {} }) }));
   assert.equal(stale.status, 409);
   const bad = await routes.get(REVEAL_ROUTE).fetch(new Request('http://h' + REVEAL_ROUTE, { method: 'POST', body: 'not json' }));

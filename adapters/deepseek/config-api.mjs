@@ -619,6 +619,129 @@ async function save(path, current, next) {
 }
 
 export const CONFIG_ROUTE = '/api/fmage.config';
+export const VERSION_ROUTE = '/api/fmage.version';
+
+// Strict SemVer precedence. Compare digit strings by length so that large
+// numeric identifiers and core versions never lose precision. Ignore build IDs.
+function versionParts(value) {
+  if (typeof value !== 'string' || value.length > 256) return null;
+  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*))?(?:\+[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?$/.exec(value);
+  if (!match || match[0] !== value) return null;
+  const prerelease = match[4]?.split('.') ?? [];
+  if (prerelease.some(part => /^0\d+$/.test(part))) return null;
+  return { core: match.slice(1, 4), prerelease };
+}
+
+function compareValues(left, right) {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+function compareDigits(left, right) {
+  return compareValues(left.length, right.length) || compareValues(left, right);
+}
+
+function comparePrereleaseId(left, right) {
+  const leftNumeric = /^\d+$/.test(left);
+  const rightNumeric = /^\d+$/.test(right);
+  if (leftNumeric && rightNumeric) return compareDigits(left, right);
+  if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+  return compareValues(left, right);
+}
+
+export function compareReleaseVersions(leftVersion, rightVersion) {
+  const left = versionParts(leftVersion);
+  const right = versionParts(rightVersion);
+  if (!left || !right) return null;
+  for (let i = 0; i < left.core.length; i++) {
+    const order = compareDigits(left.core[i], right.core[i]);
+    if (order) return order;
+  }
+  const leftStable = !left.prerelease.length;
+  const rightStable = !right.prerelease.length;
+  if (leftStable || rightStable) return compareValues(leftStable, rightStable);
+  const sharedLength = Math.min(left.prerelease.length, right.prerelease.length);
+  for (let i = 0; i < sharedLength; i++) {
+    const order = comparePrereleaseId(left.prerelease[i], right.prerelease[i]);
+    if (order) return order;
+  }
+  return compareValues(left.prerelease.length, right.prerelease.length);
+}
+
+async function installedManifest() {
+  // Package self-reference works both below adapters/deepseek/ in a Git install
+  // and beside the manifest in a standalone Desktop build.
+  const path = new URL(import.meta.resolve('dsh-fmage/package.json'));
+  return JSON.parse(await readFile(path, 'utf8'));
+}
+
+const RELEASE_REPOSITORY = 'lhc1119692022/fmage';
+const RELEASE_ENDPOINT = `https://api.github.com/repos/${RELEASE_REPOSITORY}/releases/latest`;
+const MAX_RELEASE_BYTES = 256 * 1024;
+function latestStableVersion(release) {
+  if (!release || release.draft === true || release.prerelease === true) return null;
+  const tag = release.tag_name;
+  if (typeof tag !== 'string' || !tag.startsWith('fmage-v')) return null;
+  const version = tag.slice('fmage-v'.length);
+  const parsed = versionParts(version);
+  return parsed && parsed.core.join('.') === version ? version : null;
+}
+const RELEASE_CACHE_MS = 15 * 60_000;
+const RELEASE_ERROR_CACHE_MS = 30_000;
+
+export function makeReleaseCheck(options = {}) {
+  const fetchImpl = options.fetch ?? globalThis.fetch;
+  const now = options.now ?? Date.now;
+  const manifest = options.manifest ?? installedManifest;
+  let cached;
+  let expires = 0;
+  let pending;
+  async function check() {
+    let info = {};
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const { name, version } = await manifest();
+      if (name !== 'dsh-fmage' || !versionParts(version)) return { status: 'unavailable' };
+      info = { repository: RELEASE_REPOSITORY, installSpec: `github:${RELEASE_REPOSITORY}`, installed: version };
+      const response = await fetchImpl(RELEASE_ENDPOINT, {
+        signal: controller.signal,
+        redirect: 'error',
+        credentials: 'omit',
+        headers: { accept: 'application/vnd.github+json' },
+      });
+      if (response.status === 404) return { ...info, status: 'unpublished' };
+      if (!response.ok || !response.body) return { ...info, status: 'unavailable' };
+      const chunks = [];
+      let bytes = 0;
+      for await (const chunk of response.body) {
+        bytes += chunk.length;
+        if (bytes > MAX_RELEASE_BYTES) return { ...info, status: 'unavailable' };
+        chunks.push(chunk);
+      }
+      const latest = latestStableVersion(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      const order = compareReleaseVersions(latest, version);
+      if (order === null) return { ...info, status: 'unavailable' };
+      let status = 'current';
+      if (order > 0) status = 'update';
+      if (order < 0) status = 'ahead';
+      return { ...info, latest, status };
+    } catch {
+      return { ...info, status: 'unavailable' };
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
+  }
+  return () => {
+    if (cached && now() < expires) return Promise.resolve(cached);
+    return pending ??= check().then(result => {
+      cached = result;
+      expires = now() + (result.status === 'unavailable' ? RELEASE_ERROR_CACHE_MS : RELEASE_CACHE_MS);
+      return result;
+    }).finally(() => { pending = undefined; });
+  };
+}
 export const REVEAL_ROUTE = '/api/fmage.config.reveal';
 export const MODELS_ROUTE = '/api/fmage.models';
 export const EXPORT_ROUTE = '/api/fmage.config.export';
@@ -943,6 +1066,7 @@ export function registerConfigRoutes(ctx, api) {
     path: IMPORT_ROUTE, methods: ['POST'], requestBody: 'buffered',
     fetch: request => respond(async () => api.applyImport(await jsonBody(request))),
   });
+  ctx.connection.fetch.register({ path: VERSION_ROUTE, methods: ['POST'], fetch: () => respond(api.checkRelease) });
 }
 
 /** Config operations used by the Fetch routes; `path` is fixed at construction. */
@@ -953,6 +1077,7 @@ export function createConfigApi(path, options = {}) {
   const serial = task => { const run = queue.then(task, task); queue = run.catch(() => {}); return run; };
   return {
     path,
+    checkRelease: makeReleaseCheck({ fetch: fetchImpl }),
     async read() { return view(path, await load(path), meta); },
     listModels(body) { return listProviderModels(path, body, { fetch: fetchImpl }); },
     update(body) {

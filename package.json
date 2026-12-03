@@ -1,0 +1,36 @@
+{
+  "name": "dsh-fmage",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fmage image generation, editing and provider settings for DeepSeek Harness Desktop.",
+  "type": "module",
+  "main": "./adapters/deepseek/index.mjs",
+  "exports": {
+    ".": "./adapters/deepseek/index.mjs",
+    "./client": "./adapters/deepseek/client.js",
+    "./icon": "./assets/fmage-icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": { "platform": "web" }
+  },
+  "icon": "./assets/fmage-icon.svg",
+  "repository": { "type": "git", "url": "git+https://github.com/lhc1119692022/fmage.git" },
+  "engines": { "dsh": ">=0.2.0-rc.2" },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-skill": ">=0.2.0-rc.2",
+    "@deepseek-ai/dsh-mcp-client": ">=0.2.0-rc.2",
+    "@deepseek-ai/cordis": "^4.0.4"
+  },
+  "files": [
+    "cordis.patch.yml", "locale/*.json", "assets/fmage-icon.svg",
+    "adapters/deepseek/*.mjs", "adapters/deepseek/client.js", "adapters/deepseek/skills.json", "adapters/deepseek/skill-text", "adapters/deepseek/skill-annotations/*.md",
+    "skills/*/SKILL.md", "skills/*/references/*.md", "skills/fmage-image-regression/scripts/degrade_image.py",
+    "mcp/*.mjs", "config/*.example.json", "config/*-capabilities.json", "config/gpt-image-model-families.json", "config/midjourney-v8.2-contract.json",
+    "scripts/banana_models.py", "scripts/gemini_generate_content_transport.py", "scripts/midjourney_transport.py", "scripts/transport_common.py",
+    "scripts/openai_images_transport.py", "scripts/openai_images_async_transport.py", "scripts/seedream_models.py", "scripts/seedream_transport.py",
+    "scripts/seedream_images_transport.py", "scripts/seedream_images_async_transport.py", "scripts/image_fingerprint.py", "scripts/original_restore.py"
+  ]
+}
