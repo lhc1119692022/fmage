@@ -84,7 +84,7 @@ jobs:
           fi
       - name: Publish the exact tested tarball with npm trusted publishing
         if: steps.published.outputs.already != 'true'
-        run: npm publish dist/*.tgz --access public --tag latest --provenance --ignore-scripts
+        run: npm publish ./dist/*.tgz --access public --tag latest --provenance --ignore-scripts
 
   github-release:
     needs: package
@@ -102,4 +102,9 @@ jobs:
       - name: Publish a GitHub release with the verified installation archive
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.tgz --repo "$GITHUB_REPOSITORY" --verify-tag --title "Fmage ${GITHUB_REF_NAME#fmage-v}" --generate-notes --latest
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists."
+          else
+            gh release create "$GITHUB_REF_NAME" dist/*.tgz --repo "$GITHUB_REPOSITORY" --verify-tag --title "Fmage ${GITHUB_REF_NAME#fmage-v}" --generate-notes --latest
+          fi
