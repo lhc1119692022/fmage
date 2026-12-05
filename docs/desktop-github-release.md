@@ -30,11 +30,11 @@ github:lhc1119692022/fmage
 
 npm 要求发布账号启用双重认证。先在 https://www.npmjs.com/settings/lhc1119692022/tfa 启用验证器 App 或安全密钥，并保存恢复代码。
 
-需要 npm CLI 11.5.1 或更高版本。登录 npm 后，在仓库根目录执行：
+需要 npm CLI 11.15.0 或更高版本。登录 npm 后，在仓库根目录执行：
 
 ```bash
 npm login --auth-type=web
-npm trust github dsh-fmage --file publish-desktop-npm.yml --repo lhc1119692022/fmage --env npm-publish -y
+npm trust github dsh-fmage --file publish-desktop-npm.yml --repo lhc1119692022/fmage --env npm-publish --allow-publish -y
 ```
 
 也可以在 npmjs.com 的包设置里手动填写 Trusted Publisher：发布者选 GitHub Actions，组织或用户填 `lhc1119692022`，仓库填 `fmage`，工作流文件名填 `publish-desktop-npm.yml`，环境填 `npm-publish`。如果页面提供“允许的操作”，要勾选允许 `npm publish`（当前 npm 默认可能只允许 staged publish）。
