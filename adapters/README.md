@@ -3,7 +3,7 @@
 DeepSeek Harness Desktop 是主宿主，功能与验证以它为基准；Codex 为兼容宿主。VS Code 兼容已移除。
 维护源只有仓库的 `skills/`、`mcp/`、`scripts/`、`config/` 和 `adapters/`。
 Codex 使用原生 `.codex-plugin/plugin.json`。DeepSeek Desktop 用户可用 `github:lhc1119692022/fmage` 直接安装根目录的 Cordis bundle，Host 在读取技能时应用 Desktop 适配。
-本机开发刷新仍由 `scripts/harness_plugins.py` 构建独立包。两种入口共用原生技能和适配规则，发布步骤见 [GitHub 发布指南](../docs/desktop-github-release.md)。
+本机开发刷新仍由 `scripts/harness_plugins.py` 构建独立包。两种入口共用原生技能和适配规则，发布步骤见 [发布指南](../docs/desktop-github-release.md)。
 
 | 宿主 | 角色 | 产物 | 本机注册 |
 | --- | --- | --- | --- |

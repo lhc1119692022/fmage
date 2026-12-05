@@ -703,7 +703,7 @@ export function makeReleaseCheck(options = {}) {
     try {
       const { name, version } = await manifest();
       if (name !== 'dsh-fmage' || !versionParts(version)) return { status: 'unavailable' };
-      info = { repository: RELEASE_REPOSITORY, installSpec: `github:${RELEASE_REPOSITORY}`, installed: version };
+      info = { repository: RELEASE_REPOSITORY, installSpec: 'dsh-fmage', installed: version };
       const response = await fetchImpl(RELEASE_ENDPOINT, {
         signal: controller.signal,
         redirect: 'error',

@@ -305,7 +305,7 @@ test('fetch routes answer JSON and map errors to status codes', async t => {
   assert.equal(release.headers.get('cache-control'), 'no-store');
   const checked = await release.json();
   assert.equal(checked.status, 'unpublished');
-  assert.equal(checked.installSpec, 'github:lhc1119692022/fmage');
+  assert.equal(checked.installSpec, 'dsh-fmage');
   assert.ok(checked.installed);
   const stale = await routes.get(CONFIG_ROUTE).fetch(new Request('http://h' + CONFIG_ROUTE, { method: 'PUT', body: JSON.stringify({ revision: 'x', changes: {} }) }));
   assert.equal(stale.status, 409);

@@ -1,4 +1,4 @@
-name: Publish Fmage Desktop on GitHub
+name: Publish Fmage Desktop
 on:
   push:
     tags: ['fmage-v*']
@@ -23,7 +23,7 @@ jobs:
         run: python -m pip install Pillow
       - name: Verify source package and standalone construction
         run: python -m unittest discover -s tests -p 'test_desktop_*.py'
-      - name: Test GitHub version reminders
+      - name: Test version reminder behavior
         run: node --test tests/deepseek_release_check.test.mjs tests/deepseek_config_api.test.mjs tests/deepseek_settings_client.test.mjs
       - name: Build and verify this tagged release
         shell: bash
@@ -49,7 +49,42 @@ jobs:
           name: desktop-package
           path: ${{ runner.temp }}/dist/*.tgz
           if-no-files-found: error
-  release:
+
+  npm:
+    needs: package
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: npm-dsh-fmage-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-package
+          path: dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      - name: Check whether this version is already on npm
+        id: published
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#fmage-v}"
+          if npm view "dsh-fmage@${version}" version --registry=https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish the exact tested tarball with npm trusted publishing
+        if: steps.published.outputs.already != 'true'
+        run: npm publish dist/*.tgz --access public --tag latest --provenance --ignore-scripts
+
+  github-release:
     needs: package
     runs-on: ubuntu-latest
     permissions:

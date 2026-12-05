@@ -5,9 +5,15 @@ Fmage 是面向 DeepSeek Harness Desktop 的图片生成与编辑插件，提供
 DeepSeek Desktop 是主要宿主，功能与验证都以它为基准；Codex 继续作为兼容宿主，
 构建与安装见 [宿主适配](adapters/README.md)。
 
-## Desktop 用户通过 GitHub 安装
+## Desktop 用户安装
 
-这些改动推送到仓库后，在「插件 → 添加插件」输入下面这一行，点击「安装」。
+首次发布后，在「插件 → 添加插件」输入包名，点击「安装」：
+
+```text
+dsh-fmage
+```
+
+也可以改用 GitHub 仓库直接安装：
 
 ```text
 github:lhc1119692022/fmage
@@ -15,7 +21,7 @@ github:lhc1119692022/fmage
 
 运行时优先使用 Desktop 自带的 Python。精简版或自定义宿主需要提供 Python 3，图片处理功能还需要 Pillow，可以通过 `FMAGE_PYTHON` 指定解释器。安装完成后，在「设置 → Fmage 生图」填写自己的平台地址和 API Key。
 
-打开 Fmage 设置页时默认检查 GitHub 最新正式 Release，也可手动检查或关闭自动检查。常规结果缓存 15 分钟，网络失败缓存 30 秒。发现新版后，等正在生成的任务结束，再到「插件」卸载旧版、按同一行重装。保留 Fmage 数据目录即可保留提供商配置、密钥和生成记录。维护者发布流程见 [GitHub 发布指南](docs/desktop-github-release.md)。
+打开 Fmage 设置页时默认检查 GitHub 最新正式 Release，也可手动检查或关闭自动检查。常规结果缓存 15 分钟，网络失败缓存 30 秒。发现新版后，等正在生成的任务结束，再到「插件」卸载旧版、按原方式重装。保留 Fmage 数据目录即可保留提供商配置、密钥和生成记录。维护者发布流程见 [发布指南](docs/desktop-github-release.md)。
 
 ## 开发者本地安装与刷新（Windows / macOS）
 

@@ -8,7 +8,7 @@ import { compareReleaseVersions as cmp, makeReleaseCheck } from '../adapters/dee
 
 const manifest = () => ({ name: 'dsh-fmage', version: '2.0.0+codex.187' });
 const repository = 'lhc1119692022/fmage';
-const installSpec = `github:${repository}`;
+const installSpec = 'dsh-fmage';
 test('SemVer is strict and compares prerelease, not build metadata', () => {
   const ascending = ['1.9.99', '1.10.0-alpha', '1.10.0-alpha.1', '1.10.0-alpha.beta', '1.10.0-beta', '1.10.0-rc.2', '1.10.0-rc.10', '1.10.0'];
   for (let i = 1; i < ascending.length; i++) {

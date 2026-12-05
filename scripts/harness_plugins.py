@@ -163,12 +163,12 @@ def payload(*, npm_version: str | None = None) -> dict[str, bytes]:
             files[locale_file] = (ROOT / locale_file).read_bytes()
         files["README.md"] = (
             "# Fmage for DeepSeek Harness Desktop\n\n"
-            "在插件管理器的「添加插件」中输入 `github:lhc1119692022/fmage`，然后在 Fmage 设置中配置自己的提供商和 API Key。"
+            "在插件管理器的「添加插件」中输入 `dsh-fmage`；也可以使用 `github:lhc1119692022/fmage`。然后在 Fmage 设置中配置自己的提供商和 API Key。"
             "运行 Python 图像工具时优先使用桌面版附带的 Python；若宿主未提供，请安装 Python 3 并按需安装 Pillow。"
-            "遇到 GitHub 新版提醒，可卸载插件并用同一仓库简写重新安装。提供商配置独立于安装目录。\n\n"
-            "Install `github:lhc1119692022/fmage` from Plugins → Add plugin. Configure your own provider and API key in Fmage settings. "
+            "遇到新版提醒，可卸载插件并按原方式重新安装。提供商配置独立于安装目录。\n\n"
+            "Install `dsh-fmage` from Plugins → Add plugin (or use `github:lhc1119692022/fmage`). Configure your own provider and API key in Fmage settings. "
             "Desktop’s bundled Python is preferred. If unavailable, install Python 3; some features require Pillow. "
-            "For a newer GitHub release, remove and reinstall using the same repository shorthand. Provider settings are stored outside the package.\n"
+            "For a newer release, remove and reinstall the same way. Provider settings are stored outside the package.\n"
         ).encode("utf-8")
         manifest["files"] = sorted([*files, ".fmage-build.json"])
     files["package.json"] = json_bytes(manifest)
