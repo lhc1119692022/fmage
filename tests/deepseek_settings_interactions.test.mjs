@@ -178,10 +178,10 @@ test('settings page pins providers and lists fetched models', { skip: !available
   const settingsTab = [...container.querySelectorAll('button[role="tab"]')].find(button => button.textContent === '设置');
   assert.ok(settingsTab, 'settings tab is rendered');
   await act(async () => { settingsTab.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
-  // Folders, retry, generation, and config copy/apply share one panel as titled groups.
+  // Display, folders, retry, generation, and config copy/apply share one panel as titled groups.
   assert.deepEqual([...container.querySelectorAll('.fmg-panel .fmg-group-title')].map(node => node.textContent),
-    ['目录', '重试', '生成', '配置副本与本机应用']);
-  assert.match(top.querySelector('.fmg-effective').textContent, /First/);
+    ['界面', '目录', '重试', '生成', '配置副本与本机应用']);
+  assert.match(top.querySelector('.fmg-effective').textContent, /providers\.json/);
   const exportButton = [...container.querySelectorAll('button')].find(button => button.textContent === '导出副本（不含密钥）');
   assert.ok(exportButton, 'export copy button is rendered');
   await act(async () => { exportButton.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });

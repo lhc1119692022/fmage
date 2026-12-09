@@ -66,12 +66,12 @@ python scripts/refresh_local_runtime.py --check            # 只读校验安装�
 - API Key 默认以首尾字符加星号显示，点击输入框内的眼睛图标才向本机 Host 读取并显示完整值；留空不改动即保留原密钥。
 - 工作流：RunningHub 连接只保留 API Key 可编辑，不显示名称，Base URL 固定为国际站
   `https://www.runninghub.ai`；工作流配置只有工作流 ID、输出节点、实例类型、输入映射和默认工作流。
-- 顶部状态摘要：固定显示当前生效的 `providers.json` 路径（并标明是宿主默认还是 `FMAGE_CONFIG` 环境变量覆盖）、当前默认服务和已启用服务列表，与 MCP 服务端读取路径完全一致。
+- 顶部状态栏：单行显示当前生效的 `providers.json` 路径与复制按钮（被 `FMAGE_CONFIG` 覆盖时带标记），右侧紧接版本状态与「检查更新」按钮。
 - 设置：一个标签内分五组。
   - 界面：「在输入栏显示生图胶囊」开关（`show_provider_pill`）。
   - 目录：`output_dir` 与 `cache_dir`，留空使用默认位置。
   - 重试：`retry_on_failure` 开关与 `retry_count`（额外尝试次数，0–10），规则见下一节。
-  - 生成：`complexity`（关闭/低/中/高），只对 gpt-image-2.6 生效，规则见「生成复杂度」一节。
+  - 生成：`complexity`（关闭/低/中/高，只对 gpt-image-2.6 生效）与 `google_search`（开关，统一控制 Nano Banana 系列在 `gemini-generate-content` 下是否启用 Google Search 联网搜索），规则见下文两节。
   - 配置副本与本机应用：明确区分「导出副本」（仅下载脱敏或完整 JSON 副本，不改动本机生效配置）与「应用到本机」（选择外部 `providers.json` 副本，先预览差异再按合并/替换模式写入本机生效配置；合并模式默认保留现有服务、密钥与工作流，写入前自动备份原文件）。
 - 默认提供商：提供商卡右侧的星标设为默认；卡片左侧默认显示拖动手柄，拖动只改变回退顺序。
 - 输入栏胶囊：平铺展示所有已启用提供商下已启用的模型（`提供商 · 模型`），点选即同时写入 `default_provider` 与 `default_model`，与设置页和右侧标注工作台共用同一份配置；
@@ -114,6 +114,20 @@ python scripts/refresh_local_runtime.py --check            # 只读校验安装�
   2.5 及更早版本、Gemini 和 Midjourney 一律不发送。
 - 它不是工具参数，对话里的要求不会改变它；在设置页「设置」标签的「生成」分组或直接编辑文件修改。
 - `get_provider_status` 的 `complexity` 字段显示 `setting`（配置值）和 `applied`（对所选提供商实际发送的值，不发送时为 `null`）。
+
+### Google 搜索增强（Nano Banana 系列）
+
+`providers.json` 顶层的 `google_search` 是全局开关，取值 `false`（默认）或 `true`：
+
+```json
+{
+  "google_search": false
+}
+```
+
+- 仅对 `gemini-generate-content` 下的 Nano Banana 系列模型生效；在设置页「设置」标签的「生成」分组或直接编辑文件修改，不是工具参数。
+- 开启后，Nano Banana 2 / 2.1 / 3 会附带 `tools: [{"googleSearch": {"searchTypes": {"webSearch": {}, "imageSearch": {}}}}]`（网页 + 图片搜索）；Nano Banana Pro 附带 `tools: [{"googleSearch": {}}]`（网页搜索）。
+- `get_provider_status` 的 `google_search` 字段显示 `setting` 和 `applied`。
 
 保存前校验字段；文件在页面打开后被其他程序修改时会拒绝保存，并给出「重新读取并覆盖」，
 不会被一次冲突卡死。每次保存先在配置目录
@@ -284,9 +298,16 @@ Nano Banana capabilities are shared across protocols and preserve the configured
 | Pro | nano-banana-pro, gemini-3-pro-image, gemini-3-pro-image-preview | 1K, 2K, 4K | No exposed control |
 | 2 | nano-banana-2, gemini-3.1-flash-image, gemini-3.1-flash-image-preview | 512px, 1K, 2K, 4K | minimal (default), high |
 | 2.1 | gemini-nano-banana-2.1, nano-banana-2.1 | 1K, 2K, 4K | minimal, medium (default), high |
+| 3 | gemini-nano-banana-3, nano-banana-3 | 1K, 2K, 4K, 8K | minimal, medium (default), high |
 
 The capability table follows the supplied Nano Banana documentation. Other Nano Banana families
 are not supported. Alias recognition does not rewrite the model sent to a relay.
+
+Nano Banana 3 notes (`gemini-generate-content` `/v1beta` + `image-config`, and `openai-images` relays):
+- **8K and pixel-area sizing**: `8K` is sent only when explicitly requested (`resolution_user_requested=true`), and requires `/v1beta` + `generation_config_format="image-config"` on `gemini-generate-content`. Explicit pixel `size` maps tiers by pixel area (`sqrt(w*h)`), matching the official Nano Banana 3 dimension table across all 14 aspect ratios (including `1:4`, `4:1`, `1:8`, `8:1`).
+- **Native background (`imageConfig.background`)**: Sent for Nano Banana 3 when `background` is supplied (`AUTO`/`OPAQUE`/`TRANSPARENT`; `background="transparent"` + `output_format="jpeg"` maps to `png` with a warning). On Pro / 2 / 2.1, `background` is omitted without failing. On `openai-images`, Nano Banana 3 also allows `background="transparent"` and official 1K–8K dimensions.
+- **Thought-part filtering**: `gemini-generate-content` skips intermediate `part.thought == true` images when extracting outputs.
+- **Hard mask editing (`BASE_IMAGE` + `MASK`)**: Available on `gemini-generate-content` (`/v1beta`, `image-config`) via `edit_image(mask=...)` or the Desktop sidebar's **硬蒙版 (Mask)** mode. Accepts a lossless binary PNG matching the EXIF-oriented first image (white `>127` editable, black `<=127` preserved; inputs above the 2K patch budget are downscaled together automatically). Stratified `SVG_LAYERING` and `UPSCALE` are not wired into `generate_svg` / `edit_image` in this release.
 
 Omitted timeout values use runtime defaults. Explicit positive request timeouts override provider
 settings without a minimum floor. Explicit budgets are shared by reference download, submission,
@@ -367,7 +388,9 @@ conversation:
   its request. Both the next save and the next `edit_image` sweep expired entries.
 - `edit_image` looks for the newest unused layer drawn on its first input image (by SHA-256, or
   by a coarse luma fingerprint for a resized copy) and attaches it by itself: `--markup` on a
-  2.5/2.6 `openai-images` provider, or a local composite (`--flatten-markup`) on any other model.
+  2.5/2.6 `openai-images` provider, `--mask` (lossless binary PNG hard mask as `BASE_IMAGE` + `MASK`)
+  on a `gemini-generate-content` `/v1beta` Nano Banana 3 provider when saved in **硬蒙版 (Mask)** mode,
+  or a local composite (`--flatten-markup`) on any other model.
   A layer saved for another picture is left alone, and `annotation_waiting_not_matched` then only
   reports that such a layer exists. A used layer is retired; a failed request leaves it in place.
 - Having no layer is not an error: a swapped flatten, a comments-only save, and an edit after the

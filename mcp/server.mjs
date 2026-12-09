@@ -1356,6 +1356,8 @@ function commonArguments(args, promptFile, provider) {
     appendOption(argv, "--generation-config-format", provider.raw.generation_config_format);
     appendOption(argv, "--output-format", args.output_format ?? "png");
     appendOption(argv, "--thinking-level", args.thinking_level);
+    appendOption(argv, "--background", args.background);
+    appendFlag(argv, "--google-search", googleSearchForProvider(provider));
     appendOption(
       argv,
       "--auth-scheme",
@@ -1399,9 +1401,10 @@ function appendEditArguments(argv, args, provider) {
     }
     appendOption(argv, mapping.primaryImageIndex, args.primary_image_index);
   }
-  // Absent markup appends nothing: the transport sees no flag and writes no
-  // multipart part, so a flattened edit can never carry a stray empty layer.
+  // Absent markup/mask appends nothing: the transport sees no flag and writes no
+  // extra part, so a plain or flattened edit never carries a stray layer.
   appendOption(argv, "--markup", args.markup);
+  appendOption(argv, "--mask", args.mask);
   // The layer saved in flatten mode is painted onto the first image here, so
   // the user still sends only the picture they attached.
   appendOption(argv, "--flatten-markup", args._flatten_markup);
@@ -1577,6 +1580,32 @@ function isImage26Provider(provider) {
 function complexityForProvider(provider) {
   const level = imageComplexitySetting(provider?.config);
   return level && isImage26Provider(provider) ? level : null;
+}
+
+/**
+ * Global providers.json `google_search` switch: false (default) or true.
+ * Applies only to Nano Banana series models on gemini-generate-content; never
+ * taken from tool arguments.
+ */
+function googleSearchSetting(config) {
+  const value = config?.google_search;
+  if (value === undefined || value === false) return false;
+  if (value !== true) {
+    throw new Error("google_search must be a boolean.");
+  }
+  return true;
+}
+
+function googleSearchForProvider(provider) {
+  if (!googleSearchSetting(provider?.config)) return false;
+  if (provider?.transport !== TRANSPORT_GEMINI_GENERATE_CONTENT) return false;
+  const capability = bananaModelCapability(provider);
+  return Array.isArray(capability?.google_search_types) && capability.google_search_types.length > 0;
+}
+
+function isHardMaskCapableProvider(provider) {
+  return provider?.transport === TRANSPORT_GEMINI_GENERATE_CONTENT &&
+    Boolean(bananaModelCapability(provider)?.supports_hard_mask);
 }
 
 function appendSpecialFormatArguments(argv, args, provider) {
@@ -2114,6 +2143,37 @@ function isMarkupCapableModel(model) {
   return GPT_IMAGE_MARKUP_FAMILIES.some((family) => GPT_IMAGE_MODEL_PATTERNS[family].test(value));
 }
 
+function enforceMaskPolicy(args = {}, provider) {
+  const mask = nonEmptyString(args.mask);
+  if (!mask) return;
+  if (nonEmptyString(args.markup)) {
+    throw new Error("mask and markup are mutually exclusive.");
+  }
+  if (provider.transport !== TRANSPORT_GEMINI_GENERATE_CONTENT) {
+    throw new Error(
+      `Hard mask editing (mask) is supported only on the gemini-generate-content transport; provider "${provider.name}" ` +
+        `uses "${provider.transport}". Remove mask or switch providers.`,
+    );
+  }
+  if (!bananaModelCapability(provider)?.supports_hard_mask) {
+    throw new Error(
+      `Hard mask editing (mask) requires Nano Banana 3 (gemini-nano-banana-3); provider "${provider.name}" ` +
+        `uses "${provider.model}". Switch models, or send flattened annotations instead.`,
+    );
+  }
+  if (Number.isInteger(args.primary_image_index) && args.primary_image_index !== 0) {
+    throw new Error(
+      `Hard mask editing (mask) applies only to the first input image, but primary_image_index is ` +
+        `${args.primary_image_index}. Move the masked image to the first position, or flatten the ` +
+        "annotations into that image instead.",
+    );
+  }
+}
+
+function appendPolicyWarning(existing, addition) {
+  return existing ? `${existing} ${addition}` : addition;
+}
+
 function enforceModelCapabilityPolicy(args = {}, provider) {
   const outputFormat = nonEmptyString(args.output_format)?.toLowerCase();
   if (SPECIAL_OUTPUT_FORMATS.includes(outputFormat) && args._special_output_tool !== outputFormat) {
@@ -2122,6 +2182,7 @@ function enforceModelCapabilityPolicy(args = {}, provider) {
     );
   }
   enforceMarkupPolicy(args, provider);
+  enforceMaskPolicy(args, provider);
   if (provider.transport === TRANSPORT_SEEDREAM) {
     if (outputFormat && !["png", "jpeg"].includes(outputFormat)) {
       throw new Error("Seedream supports PNG or JPEG output only.");
@@ -2191,17 +2252,39 @@ function enforceModelCapabilityPolicy(args = {}, provider) {
     );
   if (["xhigh", "max"].includes(quality) && !supportsExtendedQuality) {
     const result = { ...args, quality: "high" };
-    result._model_capability_policy_warning =
+    result._model_capability_policy_warning = appendPolicyWarning(
+      args._model_capability_policy_warning,
       `Mapped quality="${quality}" to "high" for provider "${provider.name}" ` +
-      `model "${provider.model}" (transport "${provider.transport}") because extended quality ` +
-      "tiers are not confirmed for the selected model and transport.";
+        `model "${provider.model}" (transport "${provider.transport}") because extended quality ` +
+        "tiers are not confirmed for the selected model and transport.",
+    );
     args = result;
   }
-  const thinkingLevel = nonEmptyString(args.thinking_level)?.toLowerCase();
-  if (!thinkingLevel) return args;
 
   const capability = bananaModelCapability(provider);
   const hasBananaContract = provider.transport === TRANSPORT_GEMINI_GENERATE_CONTENT;
+  if (capability && args.background !== undefined && args.background !== null) {
+    if (capability.supports_background) {
+      if (args.background === "transparent" && outputFormat === "jpeg") {
+        args = {
+          ...args,
+          output_format: "png",
+          _model_capability_policy_warning: appendPolicyWarning(
+            args._model_capability_policy_warning,
+            'Mapped output_format="jpeg" to "png" because Nano Banana 3 transparency requires PNG.',
+          ),
+        };
+      }
+    } else {
+      const result = { ...args };
+      delete result.background;
+      args = result;
+    }
+  }
+
+  const thinkingLevel = nonEmptyString(args.thinking_level)?.toLowerCase();
+  if (!thinkingLevel) return args;
+
   if (hasBananaContract && !capability) {
     return args;
   }
@@ -2223,9 +2306,11 @@ function enforceModelCapabilityPolicy(args = {}, provider) {
 
   const result = { ...args };
   delete result.thinking_level;
-  result._model_capability_policy_warning =
+  result._model_capability_policy_warning = appendPolicyWarning(
+    args._model_capability_policy_warning,
     `Ignored thinking_level="${thinkingLevel}" because ${modelLabel} does not support it and ` +
-    "thinking_level_user_requested was not true.";
+      "thinking_level_user_requested was not true.",
+  );
   return result;
 }
 
@@ -2317,6 +2402,7 @@ function sanitizeRequest(request) {
     parameters: request.parameters,
     image_config: request.image_config,
     generation_config: request.generationConfig,
+    tools: request.tools,
   };
 }
 
@@ -3285,8 +3371,8 @@ async function runDecompositionCommand(args) {
   const images = imageInputPaths(args.images);
   if (images.length !== 1) throw new Error("Seedream decomposition requires exactly one reference image.");
   if (args.output_format && args.output_format !== "png") throw new Error("Seedream layers use PNG to preserve alpha.");
-  if (args.markup || args.use_latest || args.background !== undefined || args.aspect !== undefined) {
-    throw new Error("Decomposition accepts one original image, not markup, use_latest, background or aspect overrides.");
+  if (args.markup || args.mask || args.use_latest || args.background !== undefined || args.aspect !== undefined) {
+    throw new Error("Decomposition accepts one original image, not markup, mask, use_latest, background or aspect overrides.");
   }
   const request = enforceDeliveryPolicy({ ...args, images, output_format: "png",
     prompt: nonEmptyString(args.prompt) || "",
@@ -3295,10 +3381,21 @@ async function runDecompositionCommand(args) {
 }
 
 async function runBatchImageCommand(command, args) {
-  // One markup layer binds to one first image, so a batch cannot carry it.
-  if (nonEmptyString(args.markup)) {
+  // One markup/mask layer binds to one first image, so a batch cannot carry it.
+  if (
+    nonEmptyString(args.markup) ||
+    (Array.isArray(args.jobs) && args.jobs.some((job) => nonEmptyString(job?.markup)))
+  ) {
     throw new Error(
       "markup is supported only by edit_image; submit each annotated edit as its own call.",
+    );
+  }
+  if (
+    nonEmptyString(args.mask) ||
+    (Array.isArray(args.jobs) && args.jobs.some((job) => nonEmptyString(job?.mask)))
+  ) {
+    throw new Error(
+      "mask is supported only by edit_image; submit each masked edit as its own call.",
     );
   }
   args = imageEntryArguments(args);
@@ -3612,11 +3709,11 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
       }
     }
     // A layer the sidebar saved attaches itself here, so the user never has to
-    // name it. An explicit `markup` argument still wins.
+    // name it. An explicit `markup` or `mask` argument still wins.
     let annotation = null;
     let annotationWaiting = false;
     let annotationWarning = null;
-    if (command === "edit" && !nonEmptyString(args.markup)) {
+    if (command === "edit" && !nonEmptyString(args.markup) && !nonEmptyString(args.mask)) {
       if (SIDEBAR_ENABLED) {
         annotationWaiting = waitingAnnotations().length > 0;
         annotation = await pendingAnnotation(imageInputPaths(args.images)[0]);
@@ -3627,6 +3724,16 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
       if (annotation !== null) {
         if (annotation.mode === "flatten") {
           args = { ...args, _flatten_markup: annotation.layer };
+        } else if (annotation.mode === "mask") {
+          if (isHardMaskCapableProvider(provider)) {
+            args = { ...args, mask: annotation.layer };
+          } else {
+            throw new Error(
+              `An annotation mask is waiting, but provider "${provider.name}" uses "${provider.model}" on ` +
+                `"${provider.transport}", which cannot take a hard mask. Switch to a gemini-generate-content ` +
+                'provider on gemini-nano-banana-3 (/v1beta), or re-save the annotation as "flatten".',
+            );
+          }
         } else if (provider.transport === TRANSPORT_OPENAI_IMAGES && isMarkupCapableModel(provider.model)) {
           args = { ...args, markup: annotation.layer };
         } else {
@@ -4003,7 +4110,7 @@ function commonProperties(editing = false) {
     resolution: {
       type: "string",
       description:
-        "Explicit delivery tier, such as 512px, 1k, 1.5k, 2k, 3k, or 4k. Keep visual wording such as 8K超高分辨率 or 8K画质 in prompt; do not map it here. Set resolution_user_requested=true for this field. Banana models validate supported tiers. Seedream defaults to 2K and resolves 1K/1.5K/2K (mapping unsupported tiers into 1K..2K) plus aspect to exact WIDTHxHEIGHT pixels from the official size table; explicit pixel size wins. Midjourney has no resolution tiers; omit this field.",
+        "Explicit delivery tier, such as 512px, 1k, 1.5k, 2k, 3k, 4k, or 8k. Keep visual wording such as 8K超高分辨率 or 8K画质 in prompt; do not map it here. Set resolution_user_requested=true for this field. Banana models validate supported tiers (Nano Banana 3 supports 1K/2K/4K/8K). Seedream defaults to 2K and resolves 1K/1.5K/2K (mapping unsupported tiers into 1K..2K) plus aspect to exact WIDTHxHEIGHT pixels from the official size table; explicit pixel size wins. Midjourney has no resolution tiers; omit this field.",
     },
     resolution_user_requested: {
       type: "boolean",
@@ -4014,7 +4121,7 @@ function commonProperties(editing = false) {
       type: "string",
       enum: ["minimal", "medium", "high"],
       description:
-        "Nano Banana 2 only. Omit unless explicitly requested; never copy session reasoning.",
+        "Nano Banana 2, 2.1, and 3 only. Omit unless explicitly requested; never copy session reasoning.",
     },
     thinking_level_user_requested: {
       type: "boolean",
@@ -4040,7 +4147,7 @@ function commonProperties(editing = false) {
       type: "string",
       enum: ["auto", "opaque", "transparent"],
       description:
-        "Map explicit transparent/no-background/cutout requests to transparent. Seedream sends the documented transparent-background setting and changes JPEG to PNG when necessary; provider-specific support is validated by the platform.",
+        "Map explicit transparent/no-background/cutout requests to transparent (and opaque-background requests to opaque). Supported natively on GPT Image, Nano Banana 3 (gemini-generate-content v1beta and openai-images), and Seedream; JPEG is mapped to PNG when transparency requires PNG.",
     },
     output_format: {
       type: "string",
@@ -4357,6 +4464,14 @@ function toolDefinitions() {
             type: "boolean",
             description: "Use the latest output when no input image is supplied.",
           },
+          mask: {
+            type: "string",
+            description:
+              "Optional local path to a lossless binary PNG hard mask (white >127 editable, black <=127 preserved) " +
+              "for Nano Banana 3 on gemini-generate-content (/v1beta, image-config). Applies only to the first input " +
+              "image (primary_image_index 0) and must match its EXIF-oriented dimensions. Leave unset when a mask " +
+              "saved from the Fmage sidebar is waiting, as it attaches automatically.",
+          },
           ...(SIDEBAR_ENABLED
             ? {
                 markup: {
@@ -4528,6 +4643,8 @@ function resultText(result, options = {}) {
   // sidebar marks, so this is its only evidence that they went with Image 1.
   if (result.annotation_applied === "markup") {
     lines.push("Annotation: the markup layer was sent with Image 1 as the markup field.");
+  } else if (result.annotation_applied === "mask") {
+    lines.push("Annotation: the binary hard mask was sent with Image 1 as BASE_IMAGE + MASK.");
   } else if (result.annotation_applied === "flatten") {
     lines.push(
       "Annotation: the marks were composited into the copy of Image 1 sent to the provider; the attachment itself is unchanged.",
@@ -4736,6 +4853,7 @@ async function providerStatus(requestedProvider, requestedModel) {
       retries: (isSeedreamProvider(provider) || provider.transport === TRANSPORT_SEEDREAM) ? 0 : retry.retries,
     },
     complexity: { setting: imageComplexitySetting(provider.config), applied: complexityForProvider(provider) },
+    google_search: { setting: googleSearchSetting(provider.config), applied: googleSearchForProvider(provider) },
     output_dir: finalOutputRoot({}, provider),
     cache_dir: transportOutputRoot({}, provider),
     task_dir: taskStoreRoot(),
@@ -4973,6 +5091,7 @@ async function dispatchToolCall(id, params) {
             `Base URL: ${status.base_url}\n` +
             `API key configured: ${status.api_key_configured}\n` +
             `Complexity: ${status.complexity.setting} (applied: ${status.complexity.applied ?? "not sent"})\n` +
+            `Google Search: ${status.google_search.setting} (applied: ${status.google_search.applied ? "enabled" : "not sent"})\n` +
             `Config: ${status.config_path} (${status.config_source})\n` +
             `Runtime: ${status.plugin_root}`,
         },

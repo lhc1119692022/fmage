@@ -201,6 +201,27 @@ test('complexity reads, validates and round-trips as a global switch', async t =
   assert.equal((await invalid.api.read()).complexity, false);
 });
 
+test('google_search reads, validates and round-trips as a global boolean switch', async t => {
+  const { api, path } = await fixture(t, base());
+  const view = await api.read();
+  assert.equal(view.google_search, false, 'missing google_search reads as false');
+  for (const enabled of [true, false]) {
+    const { revision } = await api.read();
+    await api.update({ revision, changes: { google_search: enabled } });
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).google_search, enabled);
+    assert.equal((await api.read()).google_search, enabled);
+  }
+  const { revision } = await api.read();
+  for (const bad of ['true', 'web', 1, null]) {
+    await assert.rejects(
+      api.update({ revision, changes: { google_search: bad } }),
+      error => error instanceof ConfigError && /google_search must be a boolean/.test(error.message),
+    );
+  }
+  const invalid = await fixture(t, { providers: {}, google_search: 'yes' });
+  assert.equal((await invalid.api.read()).google_search, false);
+});
+
 test('retry bounds match the generation retry policy', () => {
   assert.equal(DEFAULT_RETRY_COUNT, POLICY_DEFAULT_RETRY_COUNT);
   assert.equal(MAX_RETRY_COUNT, POLICY_MAX_RETRY_COUNT);

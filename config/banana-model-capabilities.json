@@ -31,7 +31,14 @@
         "minimal",
         "high"
       ],
-      "default_thinking_level": "minimal"
+      "default_thinking_level": "minimal",
+      "resolution_sizing": "edge",
+      "supports_background": false,
+      "supports_hard_mask": false,
+      "google_search_types": [
+        "web",
+        "image"
+      ]
     },
     "nano-banana-pro": {
       "display_name": "Nano Banana Pro / Gemini 3 Pro Image",
@@ -42,7 +49,13 @@
       ],
       "extra_aspect_ratios": [],
       "thinking_levels": [],
-      "default_thinking_level": null
+      "default_thinking_level": null,
+      "resolution_sizing": "edge",
+      "supports_background": false,
+      "supports_hard_mask": false,
+      "google_search_types": [
+        "web"
+      ]
     },
     "nano-banana-2.1": {
       "display_name": "Nano Banana 2.1",
@@ -62,7 +75,108 @@
         "medium",
         "high"
       ],
-      "default_thinking_level": "medium"
+      "default_thinking_level": "medium",
+      "resolution_sizing": "edge",
+      "supports_background": false,
+      "supports_hard_mask": false,
+      "google_search_types": [
+        "web",
+        "image"
+      ]
+    },
+    "nano-banana-3": {
+      "display_name": "Nano Banana 3",
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K",
+        "8K"
+      ],
+      "extra_aspect_ratios": [
+        "1:4",
+        "4:1",
+        "1:8",
+        "8:1"
+      ],
+      "thinking_levels": [
+        "minimal",
+        "medium",
+        "high"
+      ],
+      "default_thinking_level": "medium",
+      "resolution_sizing": "area",
+      "supports_background": true,
+      "supports_hard_mask": true,
+      "google_search_types": [
+        "web",
+        "image"
+      ],
+      "size_table": {
+        "1K": {
+          "1:1": "1024x1024",
+          "1:4": "512x2048",
+          "1:8": "352x2816",
+          "2:3": "832x1248",
+          "3:2": "1248x832",
+          "3:4": "864x1152",
+          "4:1": "2048x512",
+          "4:3": "1152x864",
+          "4:5": "895x1120",
+          "5:4": "1120x895",
+          "8:1": "2816x352",
+          "9:16": "756x1344",
+          "16:9": "1344x756",
+          "21:9": "1493x640"
+        },
+        "2K": {
+          "1:1": "2048x2048",
+          "1:4": "1024x4096",
+          "1:8": "704x5632",
+          "2:3": "1664x2496",
+          "3:2": "2496x1664",
+          "3:4": "1752x2336",
+          "4:1": "4096x1024",
+          "4:3": "2336x1752",
+          "4:5": "1817x2272",
+          "5:4": "2272x1817",
+          "8:1": "5632x704",
+          "9:16": "1530x2720",
+          "16:9": "2720x1530",
+          "21:9": "3061x1312"
+        },
+        "4K": {
+          "1:1": "4096x4096",
+          "1:4": "2048x8192",
+          "1:8": "1408x11264",
+          "2:3": "3328x4992",
+          "3:2": "4992x3328",
+          "3:4": "3504x4672",
+          "4:1": "8192x2048",
+          "4:3": "4672x3504",
+          "4:5": "3634x4544",
+          "5:4": "4544x3634",
+          "8:1": "11264x1408",
+          "9:16": "3060x5440",
+          "16:9": "5440x3060",
+          "21:9": "6122x2624"
+        },
+        "8K": {
+          "1:1": "8192x8192",
+          "1:4": "4096x16384",
+          "1:8": "2816x22528",
+          "2:3": "6656x9984",
+          "3:2": "9984x6656",
+          "3:4": "7008x9344",
+          "4:1": "16384x4096",
+          "4:3": "9344x7008",
+          "4:5": "7268x9088",
+          "5:4": "9088x7268",
+          "8:1": "22528x2816",
+          "9:16": "6120x10880",
+          "16:9": "10880x6120",
+          "21:9": "12244x5248"
+        }
+      }
     }
   },
   "aliases": {
@@ -73,6 +187,8 @@
     "gemini-3-pro-image": "nano-banana-pro",
     "gemini-3-pro-image-preview": "nano-banana-pro",
     "gemini-nano-banana-2.1": "nano-banana-2.1",
-    "nano-banana-2.1": "nano-banana-2.1"
+    "nano-banana-2.1": "nano-banana-2.1",
+    "gemini-nano-banana-3": "nano-banana-3",
+    "nano-banana-3": "nano-banana-3"
   }
 }

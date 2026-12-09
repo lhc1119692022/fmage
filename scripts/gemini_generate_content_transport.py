@@ -6,7 +6,9 @@ from __future__ import annotations
 import argparse
 import base64
 from datetime import datetime, timezone
+from io import BytesIO
 import json
+import math
 import mimetypes
 import os
 from pathlib import Path
@@ -46,6 +48,10 @@ TRANSPORT_NAME = "gemini-generate-content"
 SUPPORTED_MODELS = frozenset(banana_models.wire_models_for(TRANSPORT_NAME))
 DEFAULT_RESOLUTION = "2K"
 DEFAULT_ASPECT = "1:1"
+HARD_MASK_PATCH_SIZE = 32
+HARD_MASK_MAX_PATCHES = 4096
+HARD_MASK_MAX_ASPECT_RATIO = 8.0
+HARD_MASK_MAX_BYTES = 50 * 1024 * 1024
 
 
 def iso_now() -> str:
@@ -145,23 +151,25 @@ def infer_aspect_from_prompt(prompt: str) -> tuple[str | None, str | None]:
 
 
 def normalized_resolution(value: str) -> str:
-    text = value.strip().lower().replace(" ", "")
-    aliases = {
-        "512": "512px",
-        "512px": "512px",
-        "0.5k": "512px",
-        ".5k": "512px",
-        "1": "1K",
-        "1k": "1K",
-        "1024": "1K",
-        "2": "2K",
-        "2k": "2K",
-        "2048": "2K",
-        "4": "4K",
-        "4k": "4K",
-        "4096": "4K",
-    }
-    return aliases.get(text, value.upper())
+    return banana_models.normalize_resolution(value)
+
+
+def is_explicit_v1_base_url(base_url: str) -> bool:
+    parsed = urllib.parse.urlsplit(base_url.strip())
+    return parsed.path.rstrip("/").endswith("/v1")
+
+
+def require_v1beta_image_config(args: argparse.Namespace, feature: str) -> None:
+    if is_explicit_v1_base_url(args.base_url):
+        raise ValueError(
+            f"{feature} on Nano Banana 3 requires the /v1beta endpoint; "
+            "update base_url from /v1 to /v1beta (or omit the version suffix)."
+        )
+    if getattr(args, "generation_config_format", "image-config") == "response-format":
+        raise ValueError(
+            f"{feature} on Nano Banana 3 requires generation_config_format='image-config' "
+            "(not 'response-format')."
+        )
 
 
 def resolution_from_quality(quality: str | None) -> tuple[str, str]:
@@ -170,6 +178,19 @@ def resolution_from_quality(quality: str | None) -> tuple[str, str]:
     if quality == "high":
         return "4K", "resolution_inferred_from_high_quality"
     return DEFAULT_RESOLUTION, "resolution_inferred_from_default_quality"
+
+
+def oriented_image_dimensions(path: Path) -> tuple[int, int] | None:
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(path) as image:
+            orientation = image.getexif().get(274) if hasattr(image, "getexif") else None
+            if orientation in {5, 6, 7, 8}:
+                return image.height, image.width
+            return image.width, image.height
+    except Exception:
+        return image_dimensions(path)
 
 
 def resolve_shape(
@@ -181,7 +202,7 @@ def resolve_shape(
     dimensions = parse_size(args.size)
     if dimensions:
         aspect = banana_models.fit_canvas_aspect(TRANSPORT_NAME, args.model, f"{dimensions[0]}:{dimensions[1]}", notes)
-        resolution = banana_models.resolution_from_edge(max(dimensions))
+        resolution = banana_models.resolution_from_dimensions(TRANSPORT_NAME, args.model, dimensions[0], dimensions[1])
         requested_size = (f"{resolution}@{aspect}" if "canvas_fit_outpaint_preserve_content" in notes
                           else f"{dimensions[0]}x{dimensions[1]}")
         notes.append(f"original_requested_size_{dimensions[0]}x{dimensions[1]}")
@@ -196,7 +217,11 @@ def resolve_shape(
         if args.command == "edit" and references:
             first = primary
             if not is_url(first):
-                first_dimensions = image_dimensions(Path(first))
+                first_dimensions = (
+                    oriented_image_dimensions(Path(first))
+                    if getattr(args, "mask", None)
+                    else image_dimensions(Path(first))
+                )
                 if first_dimensions:
                     aspect = banana_models.fit_canvas_aspect(
                         TRANSPORT_NAME,
@@ -229,7 +254,64 @@ def validate_common(args: argparse.Namespace) -> None:
     if args.model not in SUPPORTED_MODELS:
         supported = ", ".join(sorted(SUPPORTED_MODELS))
         raise ValueError(f"Gemini generateContent accepts only these model IDs: {supported}.")
-    banana_models.resolve_model(TRANSPORT_NAME, args.model)
+    capability = banana_models.resolve_model(TRANSPORT_NAME, args.model)
+    mask_path = mask_argument(args)
+    flatten_path = flatten_markup_argument(args)
+    if mask_path is not None and flatten_path is not None:
+        raise ValueError("--mask and --flatten-markup are mutually exclusive.")
+    if mask_path is not None:
+        if getattr(args, "command", None) != "edit":
+            raise ValueError("--mask is supported only for image edits.")
+        if not capability.get("supports_hard_mask"):
+            raise ValueError(
+                f"Hard mask editing (--mask) is supported only for Nano Banana 3; model '{args.model}' does not support it."
+            )
+        if getattr(args, "primary_image_index", 0) != 0:
+            raise ValueError("--mask applies only to the first input image (primary_image_index must be 0).")
+        require_v1beta_image_config(args, "Hard mask editing (Part.imageMetadata)")
+    if getattr(args, "background", None) and capability.get("supports_background"):
+        require_v1beta_image_config(args, "imageConfig.background")
+
+
+def mask_argument(args: argparse.Namespace) -> Path | None:
+    value = getattr(args, "mask", None)
+    if value is None:
+        return None
+    if not str(value).strip():
+        raise ValueError("--mask requires a file path.")
+    return Path(value)
+
+
+def flatten_markup_argument(args: argparse.Namespace) -> Path | None:
+    value = getattr(args, "flatten_markup", None)
+    if value is None:
+        return None
+    if not str(value).strip():
+        raise ValueError("--flatten-markup requires a file path.")
+    return Path(value)
+
+
+def layer_fits_image(layer_size: tuple[int, int], image_size: tuple[int, int]) -> bool:
+    (lw, lh), (iw, ih) = layer_size, image_size
+    if (lw, lh) == (iw, ih):
+        return True
+    if min(lw, lh, iw, ih) <= 0:
+        return False
+    return abs(round(lh * iw / lw) - ih) <= 1 and abs(round(lw * ih / lh) - iw) <= 1
+
+
+def load_reference_bytes(reference: str, timeout: int) -> tuple[bytes, str]:
+    if is_url(reference):
+        data = download_image(reference, timeout, user_agent="fmage-gemini/1.0")
+        mime_type = mime_type_from_bytes(data)
+        return data, mime_type
+    path = Path(reference)
+    if not path.is_file():
+        raise FileNotFoundError(f"Reference image not found: {reference}")
+    data = path.read_bytes()
+    sniffed = sniffed_image_type(data)
+    mime_type = sniffed[1] if sniffed else mimetypes.guess_type(path.name)[0] or mime_type_from_bytes(data)
+    return data, mime_type
 
 
 def mime_type_from_bytes(data: bytes, fallback: str = "image/png") -> str:
@@ -243,16 +325,7 @@ def mime_type_from_bytes(data: bytes, fallback: str = "image/png") -> str:
 
 
 def inline_image_part(reference: str, timeout: int) -> dict[str, Any]:
-    if is_url(reference):
-        data = download_image(reference, timeout, user_agent="fmage-gemini/1.0")
-        mime_type = mime_type_from_bytes(data)
-    else:
-        path = Path(reference)
-        if not path.is_file():
-            raise FileNotFoundError(f"Reference image not found: {reference}")
-        data = path.read_bytes()
-        sniffed = sniffed_image_type(data)
-        mime_type = sniffed[1] if sniffed else mimetypes.guess_type(path.name)[0] or mime_type_from_bytes(data)
+    data, mime_type = load_reference_bytes(reference, timeout)
     return {
         "inlineData": {
             "mimeType": mime_type,
@@ -261,21 +334,205 @@ def inline_image_part(reference: str, timeout: int) -> dict[str, Any]:
     }
 
 
+def _png_bytes(image: Any) -> bytes:
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _flatten_markup_part(reference: str, layer_path: Path, timeout: int, notes: list[str] | None) -> dict[str, Any]:
+    if not layer_path.is_file():
+        raise FileNotFoundError(f"Annotation layer not found: {layer_path}")
+    layer_bytes = layer_path.read_bytes()
+    if not layer_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("--flatten-markup layer must be a PNG image.")
+    base_bytes, _ = load_reference_bytes(reference, timeout)
+    from PIL import Image, ImageOps
+
+    with Image.open(BytesIO(base_bytes)) as raw_base, Image.open(BytesIO(layer_bytes)) as raw_layer:
+        base = ImageOps.exif_transpose(raw_base).convert("RGBA")
+        layer = raw_layer.convert("RGBA")
+        if not layer_fits_image(layer.size, base.size):
+            raise ValueError(
+                f"--flatten-markup layer is {layer.size[0]}x{layer.size[1]} but the edited image is "
+                f"{base.size[0]}x{base.size[1]}."
+            )
+        if layer.size != base.size:
+            layer = layer.convert("RGBa").resize(base.size, Image.Resampling.LANCZOS).convert("RGBA")
+        combined = Image.alpha_composite(base, layer)
+        encoded = _png_bytes(combined)
+    if notes is not None:
+        notes.append("markup_flattened_into_target")
+    return {
+        "inlineData": {
+            "mimeType": "image/png",
+            "data": base64.b64encode(encoded).decode("ascii"),
+        }
+    }
+
+
+def _patch_count(width: int, height: int) -> int:
+    return math.ceil(width / HARD_MASK_PATCH_SIZE) * math.ceil(height / HARD_MASK_PATCH_SIZE)
+
+
+def _binarize_mask(image: Any) -> Any:
+    from PIL import Image
+
+    if image.mode in {"RGBA", "LA"} or ("transparency" in image.info):
+        rgba = image.convert("RGBA")
+        backing = Image.new("RGBA", rgba.size, (0, 0, 0, 255))
+        gray = Image.alpha_composite(backing, rgba).convert("L")
+    else:
+        gray = image.convert("L")
+    return gray.point(lambda pixel: 255 if pixel > 127 else 0, mode="L")
+
+
+def _fit_hard_mask_budget(width: int, height: int) -> tuple[int, int]:
+    patches = _patch_count(width, height)
+    if patches <= HARD_MASK_MAX_PATCHES:
+        return width, height
+    scale = math.sqrt(HARD_MASK_MAX_PATCHES / patches)
+    new_width = max(1, int(math.floor(width * scale)))
+    new_height = max(1, int(math.floor(height * scale)))
+    while _patch_count(new_width, new_height) > HARD_MASK_MAX_PATCHES and new_width > 1 and new_height > 1:
+        scale *= 0.98
+        new_width = max(1, int(math.floor(width * scale)))
+        new_height = max(1, int(math.floor(height * scale)))
+    return new_width, new_height
+
+
+def _prepare_hard_mask_parts(
+    base_reference: str,
+    mask_path: Path,
+    timeout: int,
+    notes: list[str] | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    if not mask_path.is_file():
+        raise FileNotFoundError(f"Hard mask image not found: {mask_path}")
+    mask_bytes = mask_path.read_bytes()
+    if len(mask_bytes) > HARD_MASK_MAX_BYTES:
+        raise ValueError(f"--mask exceeds the {HARD_MASK_MAX_BYTES}-byte limit.")
+    if not mask_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("Hard mask (--mask) must be a lossless PNG image (image/png).")
+
+    base_bytes, base_mime = load_reference_bytes(base_reference, timeout)
+    from PIL import Image, ImageOps
+
+    with Image.open(BytesIO(base_bytes)) as raw_base, Image.open(BytesIO(mask_bytes)) as raw_mask:
+        orientation = raw_base.getexif().get(274) if hasattr(raw_base, "getexif") else None
+        exif_transposed = orientation not in (None, 1)
+        base_img = ImageOps.exif_transpose(raw_base) if exif_transposed else raw_base.copy()
+        base_w, base_h = base_img.size
+        if min(base_w, base_h) <= 0:
+            raise ValueError("Base image has invalid dimensions.")
+        if max(base_w, base_h) / min(base_w, base_h) > HARD_MASK_MAX_ASPECT_RATIO:
+            raise ValueError("Hard mask editing supports base image aspect ratios up to 8:1.")
+        mask_w, mask_h = raw_mask.size
+        if not layer_fits_image((mask_w, mask_h), (base_w, base_h)):
+            raise ValueError(
+                f"Hard mask is {mask_w}x{mask_h} but EXIF-oriented base image is {base_w}x{base_h}; "
+                "mask must match base image dimensions."
+            )
+
+        binary_mask = _binarize_mask(raw_mask)
+        if binary_mask.getextrema()[1] <= 127:
+            raise ValueError("Hard mask must contain at least one white pixel (> 127) marking the editable region.")
+
+        target_w, target_h = _fit_hard_mask_budget(base_w, base_h)
+        resized_base = (target_w, target_h) != (base_w, base_h)
+        if resized_base:
+            base_img = base_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
+            binary_mask = binary_mask.resize((target_w, target_h), Image.Resampling.NEAREST)
+            binary_mask = binary_mask.point(lambda pixel: 255 if pixel > 127 else 0, mode="L")
+            if binary_mask.getextrema()[1] <= 127:
+                raise ValueError("Hard mask lost all white editable pixels after scaling to the 2K patch budget.")
+            if notes is not None:
+                notes.append("hard_mask_base_downscaled_to_2k_budget")
+        elif (mask_w, mask_h) != (base_w, base_h):
+            binary_mask = binary_mask.resize((base_w, base_h), Image.Resampling.NEAREST)
+            binary_mask = binary_mask.point(lambda pixel: 255 if pixel > 127 else 0, mode="L")
+            if binary_mask.getextrema()[1] <= 127:
+                raise ValueError("Hard mask lost all white editable pixels after aligning to base image dimensions.")
+            if notes is not None:
+                notes.append("hard_mask_resized_to_base")
+
+        if exif_transposed or resized_base:
+            encoded_base = _png_bytes(base_img)
+            encoded_base_mime = "image/png"
+            if exif_transposed and notes is not None:
+                notes.append("hard_mask_base_exif_transposed")
+        else:
+            encoded_base = base_bytes
+            encoded_base_mime = base_mime
+
+        encoded_mask = _png_bytes(binary_mask)
+
+    base_part = {
+        "inlineData": {
+            "mimeType": encoded_base_mime,
+            "data": base64.b64encode(encoded_base).decode("ascii"),
+        },
+        "imageMetadata": {"referenceType": "BASE_IMAGE"},
+    }
+    mask_part = {
+        "inlineData": {
+            "mimeType": "image/png",
+            "data": base64.b64encode(encoded_mask).decode("ascii"),
+        },
+        "imageMetadata": {"referenceType": "MASK"},
+    }
+    return base_part, mask_part
+
+
+def build_google_search_tools(capability: dict[str, Any]) -> list[dict[str, Any]]:
+    search_types = capability.get("google_search_types") or ()
+    if "image" in search_types:
+        return [{"googleSearch": {"searchTypes": {"webSearch": {}, "imageSearch": {}}}}]
+    if "web" in search_types:
+        return [{"googleSearch": {}}]
+    return []
+
+
 def build_payload(
     args: argparse.Namespace,
     prompt: str,
     references: list[str],
     aspect: str,
     resolution: str,
+    notes: list[str] | None = None,
 ) -> dict[str, Any]:
-    parts: list[dict[str, Any]] = [{"text": prompt}]
-    parts.extend(inline_image_part(reference, args.timeout) for reference in references)
+    capability = banana_models.resolve_model(TRANSPORT_NAME, args.model)
+    mask_path = mask_argument(args)
+    flatten_path = flatten_markup_argument(args)
+    primary_index = getattr(args, "primary_image_index", 0)
+
+    if mask_path is not None and references:
+        base_part, mask_part = _prepare_hard_mask_parts(references[0], mask_path, args.timeout, notes)
+        other_parts = [inline_image_part(reference, args.timeout) for reference in references[1:]]
+        parts: list[dict[str, Any]] = [base_part, mask_part, *other_parts, {"text": prompt}]
+    else:
+        parts = [{"text": prompt}]
+        for index, reference in enumerate(references):
+            if flatten_path is not None and index == primary_index:
+                parts.append(_flatten_markup_part(reference, flatten_path, args.timeout, notes))
+            else:
+                parts.append(inline_image_part(reference, args.timeout))
+
+    if resolution == "8K":
+        require_v1beta_image_config(args, "8K resolution")
+
+    image_config: dict[str, Any] = {
+        "aspectRatio": aspect,
+        "imageSize": "512" if resolution == "512px" else resolution,
+    }
+    background = getattr(args, "background", None)
+    if background and capability.get("supports_background"):
+        require_v1beta_image_config(args, "imageConfig.background")
+        image_config["background"] = background.upper()
+
     generation_config: dict[str, Any] = {
         "responseModalities": ["TEXT", "IMAGE"],
-        "imageConfig": {
-            "aspectRatio": aspect,
-            "imageSize": "512" if resolution == "512px" else resolution,
-        },
+        "imageConfig": image_config,
     }
     if getattr(args, "generation_config_format", "image-config") == "response-format":
         generation_config = {"responseFormat": {"image": generation_config["imageConfig"]}}
@@ -286,10 +543,14 @@ def build_payload(
             args.thinking_level,
         )
         generation_config["thinkingConfig"] = {"thinkingLevel": thinking_level.upper()}
-    payload = {
+    payload: dict[str, Any] = {
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": generation_config,
     }
+    if getattr(args, "google_search", False):
+        tools = build_google_search_tools(capability)
+        if tools:
+            payload["tools"] = tools
     return payload
 
 
@@ -363,6 +624,8 @@ def data_response_from_candidates(response: dict[str, Any]) -> dict[str, Any]:
         for part in parts:
             if not isinstance(part, dict):
                 continue
+            if part.get("thought") is True:
+                continue
             inline = part.get("inlineData") or part.get("inline_data")
             if not isinstance(inline, dict) or not inline.get("data"):
                 continue
@@ -389,6 +652,8 @@ def write_manifest(
     notes: list[str],
     warnings: list[str],
     timing: dict[str, Any],
+    *,
+    mask: str | None = None,
 ) -> Path:
     timing["manifest_written_at"] = iso_now()
     manifest = {
@@ -405,6 +670,8 @@ def write_manifest(
         "notes": notes,
         "warnings": warnings,
     }
+    if mask is not None:
+        manifest["mask"] = mask
     path = run_dir / "manifest.json"
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     write_latest_state(root, path, images, manifest["created_at"])
@@ -415,10 +682,13 @@ def write_manifest(
 def run_request(args: argparse.Namespace, references: list[str]) -> dict[str, Any]:
     timing: dict[str, Any] = {"transport_started_at": iso_now()}
     validate_common(args)
+    capability = banana_models.resolve_model(TRANSPORT_NAME, args.model)
     prompt = read_prompt(args)
     aspect, resolution, requested_size, notes = resolve_shape(args, references)
     prompt = banana_models.apply_canvas_fit(prompt, aspect, notes)
-    payload = build_payload(args, prompt, references, aspect, resolution)
+    payload = build_payload(args, prompt, references, aspect, resolution, notes)
+    mask_path = mask_argument(args)
+    flatten_path = flatten_markup_argument(args)
     stream_enabled = bool(getattr(args, "stream", False))
     url = generate_content_endpoint(args.base_url, args.model, stream=stream_enabled)
     if args.dry_run:
@@ -430,6 +700,8 @@ def run_request(args: argparse.Namespace, references: list[str]) -> dict[str, An
             "requested_size": requested_size,
             "requested_resolution": resolution,
             "requested_aspect_ratio": aspect,
+            **({"mask": str(mask_path.resolve())} if mask_path else {}),
+            **({"flatten_markup": str(flatten_path.resolve())} if flatten_path else {}),
             "notes": notes,
         }
 
@@ -448,17 +720,23 @@ def run_request(args: argparse.Namespace, references: list[str]) -> dict[str, An
     )
     timing["provider_response_completed_at"] = iso_now()
     timing["download_started_at"] = iso_now()
+    preferred_format = (
+        "png"
+        if getattr(args, "background", None) == "transparent" and capability.get("supports_background")
+        else args.output_format
+    )
     images = save_response_images_from_data(
         data_response_from_candidates(response),
         run_dir,
         args.timeout,
-        preferred_format=args.output_format,
+        preferred_format=preferred_format,
         base64_keys=("b64_json",),
     )
     timing["download_completed_at"] = iso_now()
     image_metadata = collect_image_metadata(images)
     warnings = output_size_warnings(args.size, image_metadata)
     timing["manifest_write_started_at"] = iso_now()
+    resolved_mask = str(mask_path.resolve()) if mask_path else None
     manifest = write_manifest(
         root,
         run_dir,
@@ -471,6 +749,7 @@ def run_request(args: argparse.Namespace, references: list[str]) -> dict[str, An
         notes,
         warnings,
         timing,
+        mask=resolved_mask,
     )
     return {
         "images": [str(path.resolve()) for path in images],
@@ -478,6 +757,8 @@ def run_request(args: argparse.Namespace, references: list[str]) -> dict[str, An
         "requested_size": requested_size,
         "requested_resolution": resolution,
         "requested_aspect_ratio": aspect,
+        **({"mask": resolved_mask} if resolved_mask else {}),
+        **({"flatten_markup": str(flatten_path.resolve())} if flatten_path else {}),
         "manifest": str(manifest.resolve()),
         "notes": notes,
         "warnings": warnings,
@@ -493,6 +774,8 @@ def add_common_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--resolution")
     parser.add_argument("--quality", choices=["low", "medium", "high", "auto"], default="high")
     parser.add_argument("--thinking-level", choices=["minimal", "medium", "high"])
+    parser.add_argument("--background", choices=["auto", "opaque", "transparent"])
+    parser.add_argument("--google-search", action="store_true", help="Enable Google Search grounding for Nano Banana models.")
     parser.add_argument("--output-format", choices=["png", "jpeg", "webp"], default="png")
     parser.add_argument("--generation-config-format", choices=["image-config", "response-format"], default="image-config")
     parser.add_argument("--base-url", required=True)
@@ -518,6 +801,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_common_arguments(edit)
     edit.add_argument("--image", action="append")
     edit.add_argument("--primary-image-index", type=int, default=0, help="Zero-based index of the image being edited.")
+    edit.add_argument("--mask", help="Optional binary PNG hard mask (white=edit, black=preserve) for Nano Banana 3.")
+    edit.add_argument("--flatten-markup", help=argparse.SUPPRESS)
     return parser
 
 

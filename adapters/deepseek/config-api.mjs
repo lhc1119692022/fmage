@@ -306,6 +306,7 @@ export function view(path, { exists, revision, config }, meta = {}) {
     retry_on_failure: config.retry_on_failure === true,
     retry_count: normalizeRetryCount(config.retry_count),
     complexity: COMPLEXITY_LEVELS.includes(config.complexity) ? config.complexity : false,
+    google_search: config.google_search === true,
   };
 }
 function text(value, field, { required = false, max = 2000 } = {}) {
@@ -581,6 +582,12 @@ export function applyUpdate(config, update) {
       throw new ConfigError('complexity must be false, "low", "medium", or "high".');
     }
     next.complexity = update.complexity;
+  }
+  if (update.google_search !== undefined) {
+    if (typeof update.google_search !== 'boolean') {
+      throw new ConfigError('google_search must be a boolean.');
+    }
+    next.google_search = update.google_search;
   }
   // A rename or disable can strand the explicit default; clear it so resolution
   // falls back to the first active provider instead of failing later.
@@ -984,7 +991,7 @@ function buildImportResult(existingConfig, importedRaw, mode) {
     next.active_workflow = imported.active_workflow;
   }
 
-  for (const field of ['output_dir', 'cache_dir', 'retry_on_failure', 'retry_count', 'complexity', 'show_provider_pill']) {
+  for (const field of ['output_dir', 'cache_dir', 'retry_on_failure', 'retry_count', 'complexity', 'google_search', 'show_provider_pill']) {
     if (next[field] === undefined && imported[field] !== undefined) next[field] = imported[field];
   }
 

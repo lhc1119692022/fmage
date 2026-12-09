@@ -85,11 +85,15 @@ test('client.js parses cleanly, matches zh/en locale keys and renders settings w
   const loadedTree = component({ t: key => dictionaries.dicts.zh[key] ?? key, close() {} });
   const serialized = JSON.stringify(loadedTree);
   assert.match(serialized, /FMAGE_CONFIG 覆盖/);
-  assert.match(serialized, /808-SD/);
+  assert.match(serialized, /\/Users\/demo\/providers\.json/);
   assert.match(serialized, /在输入栏显示生图胶囊/);
+  assert.match(serialized, /Google 搜索增强 \(Google Search\)/);
   assert.match(serialized, /导出副本（不含密钥）/);
   assert.match(serialized, /从外部 providers\.json 副本应用到本机/);
-  const notice = loadedTree.children[0].children.find(node => node?.type?.name === 'ReleaseNotice');
+  const effectiveBar = loadedTree.children[0].children.find(node => node?.props?.className === 'fmg-effective');
+  assert.ok(effectiveBar, 'single-row effective config + release bar is rendered');
+  const notice = effectiveBar.children.find(node => node?.type?.name === 'ReleaseNotice');
+  assert.ok(notice, 'ReleaseNotice sits inside the same single top bar');
   const states = []; let index = 0;
   stateHook = initial => {
     const i = index++;
@@ -98,25 +102,29 @@ test('client.js parses cleanly, matches zh/en locale keys and renders settings w
   };
   const render = () => { index = 0; return notice.type(notice.props); };
   captureEffect = true;
-  const initial = render();
-  const toggle = initial.children[0].children[1].children[0].props;
-  assert.equal(toggle.checked, true);
+  render();
   const unmount = mountedEffect();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls, 1);
-  assert.match(render().children[2].children[0], /本地版本： 1\.0\.0.*已是 GitHub 最新稳定版/);
-  toggle.onChange(); unmount(); states.length = 0;
-  assert.equal(render().children[0].children[1].children[0].props.checked, false);
-  mountedEffect(); assert.equal(calls, 1);
-  for (const [status, expected] of [
-    ['update', /1\.0\.0 → 1\.1\.0.*卸载.*添加插件.*github:lhc1119692022\/fmage/],
-    ['current', /已是 GitHub 最新稳定版/],
-    ['unpublished', /本地版本： 1\.0\.0.*尚未找到公开发布的稳定版.*lhc1119692022\/fmage/],
-    [null, /暂时无法核实版本/],
+  assert.equal(render().children[0].children[0], '已是最新');
+  unmount();
+  // Respects stored opt-out without rendering a cluttered checkbox in the top bar.
+  preferences.set('dsh-fmage:check-releases-on-settings', '0');
+  states.length = 0;
+  render();
+  mountedEffect();
+  assert.equal(calls, 1);
+  for (const [status, expectedText, expectedTitle] of [
+    ['update', /新版本 1\.1\.0/, /1\.0\.0 → 1\.1\.0.*github:lhc1119692022\/fmage/],
+    ['current', /已是最新/, /v1\.0\.0/],
+    ['unpublished', /未发布/, /lhc1119692022\/fmage/],
+    [null, /检查失败/, /.*/],
   ]) {
     outcome = status;
-    await render().children[0].children[0].props.onClick();
-    assert.match(render().children[2].children[0], expected);
+    await render().children[1].props.onClick();
+    const statusNode = render().children[0];
+    assert.match(statusNode.children[0], expectedText);
+    assert.match(statusNode.props.title || '', expectedTitle);
   }
   assert.equal(calls, 5);
 });

@@ -32,6 +32,14 @@ MODEL_CAPABILITIES: dict[str, dict[str, Any]] = {
         "aspect_ratios": (*BASE_ASPECT_RATIOS, *tuple(capability.get("extra_aspect_ratios", ()))),
         "thinking_levels": tuple(capability.get("thinking_levels", ())),
         "default_thinking_level": capability.get("default_thinking_level"),
+        "resolution_sizing": capability.get("resolution_sizing", "edge"),
+        "supports_background": bool(capability.get("supports_background", False)),
+        "supports_hard_mask": bool(capability.get("supports_hard_mask", False)),
+        "google_search_types": tuple(capability.get("google_search_types", ())),
+        "size_table": {
+            tier: dict(ratios)
+            for tier, ratios in capability.get("size_table", {}).items()
+        },
     }
     for model, capability in CAPABILITY_SPEC["models"].items()
 }
@@ -51,7 +59,7 @@ def resolve_model(contract: str, model: str, *, required: bool = True) -> dict[s
     canonical = MODEL_ALIASES.get(configured.lower())
     if canonical is None:
         if required:
-            raise ValueError(f"Unsupported Nano Banana model '{configured}'. Use Nano Banana Pro, 2, or 2.1.")
+            raise ValueError(f"Unsupported Nano Banana model '{configured}'. Use Nano Banana Pro, 2, 2.1, or 3.")
         return None
     return {"provider_contract": contract, "wire_model": configured,
             "canonical_model": canonical, **MODEL_CAPABILITIES[canonical]}
@@ -76,6 +84,10 @@ def normalize_resolution(value: str) -> str:
         "4k": "4K",
         "4096": "4K",
         "4096px": "4K",
+        "8": "8K",
+        "8k": "8K",
+        "8192": "8K",
+        "8192px": "8K",
     }
     return aliases.get(text, str(value or "").strip().upper())
 
@@ -88,6 +100,36 @@ def resolution_from_edge(edge: int) -> str:
     if edge <= 2816:
         return "2K"
     return "4K"
+
+
+def resolution_from_area(width: int, height: int) -> str:
+    if width <= 0 or height <= 0:
+        raise ValueError(f"Invalid dimensions '{width}x{height}'.")
+    effective_edge = math.sqrt(width * height)
+    if effective_edge <= 1408:
+        return "1K"
+    if effective_edge <= 2816:
+        return "2K"
+    if effective_edge <= 5632:
+        return "4K"
+    return "8K"
+
+
+def resolution_from_dimensions(contract: str, model: str, width: int, height: int) -> str:
+    if width <= 0 or height <= 0:
+        raise ValueError(f"Invalid dimensions '{width}x{height}'.")
+    capability = resolve_model(contract, model)
+    if capability.get("resolution_sizing") == "area":
+        return resolution_from_area(width, height)
+    return resolution_from_edge(max(width, height))
+
+
+def official_size_for(contract: str, model: str, resolution: str, aspect: str) -> str | None:
+    capability = resolve_model(contract, model)
+    table = capability.get("size_table") or {}
+    canonical_resolution = validate_resolution(contract, model, resolution)
+    canonical_aspect = validate_aspect(contract, model, aspect)
+    return table.get(canonical_resolution, {}).get(canonical_aspect)
 
 
 def validate_resolution(contract: str, model: str, resolution: str) -> str:

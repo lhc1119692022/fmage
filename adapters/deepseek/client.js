@@ -25,15 +25,22 @@ window.__ModuleLoader__.load({
 /* The settings shell hands this section a fixed-height, already-scrolling
    options column. Filling that height lets the title/tabs row and the action
    bar stay put while only the tab panel scrolls inside. */
-.fmg{max-width:760px;display:flex;flex-direction:column;gap:14px;height:100%;color:var(--dsw-alias-label-primary);font-size:13px}
-.fmg-top{flex:none;display:flex;flex-direction:column;gap:14px;min-width:0}
+.fmg{max-width:760px;display:flex;flex-direction:column;gap:12px;height:100%;color:var(--dsw-alias-label-primary);font-size:13px}
+.fmg-top{flex:none;display:flex;flex-direction:column;gap:10px;min-width:0}
 .fmg h3{margin:0;font-size:18px;font-weight:600}
 .fmg-intro{margin:0;color:var(--dsw-alias-label-tertiary)}
-.fmg-path{font-family:var(--dsw-font-mono,monospace);word-break:break-all}
-.fmg-effective{border:.5px solid var(--dsw-alias-border-l2);border-radius:12px;padding:8px 12px;display:flex;flex-direction:column;gap:4px;background:var(--dsw-alias-bg-layer-1);font-size:12px}
-.fmg-effective-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
-.fmg-effective-label{flex:none;color:var(--dsw-alias-label-secondary);font-weight:500}
-.fmg-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:500;border:.5px solid var(--dsw-alias-border-l3);color:var(--dsw-alias-label-secondary)}
+.fmg-path{font-family:var(--dsw-font-mono,monospace);color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:0 1 auto}
+.fmg-effective{border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;padding:6px 10px;display:flex;align-items:center;gap:8px;flex-wrap:nowrap;min-width:0;background:var(--dsw-alias-bg-layer-1);font-size:12px}
+.fmg-effective-config{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:6px}
+.fmg-meta-sep{flex:none;width:1px;height:14px;background:var(--dsw-alias-border-l2)}
+.fmg-release{flex:none;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.fmg-release-status{color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.fmg-release-status.is-update{color:var(--dsw-alias-state-business-primary,#4f6ef7);font-weight:500}
+.fmg-meta-btn{flex:none;background:0 0;border:.5px solid var(--dsw-alias-border-l2);border-radius:6px;padding:2px 8px;height:24px;font:inherit;font-size:11px;line-height:18px;color:var(--dsw-alias-label-secondary);cursor:pointer;white-space:nowrap}
+.fmg-meta-btn:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.04));color:var(--dsw-alias-label-primary)}
+.fmg-meta-btn:disabled{opacity:.5;cursor:default}
+.fmg-meta-btn:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:1px}
+.fmg-badge{flex:none;display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font-size:11px;font-weight:500;border:.5px solid var(--dsw-alias-border-l3);color:var(--dsw-alias-label-secondary)}
 .fmg-badge-env{color:var(--dsw-alias-state-business-primary,#4f6ef7);border-color:currentColor}
 .fmg-transfer-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .fmg-transfer-preview{border:.5px solid var(--dsw-alias-border-l2);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:var(--dsw-alias-bg-layer-1);font-size:12px}
@@ -247,17 +254,14 @@ window.__ModuleLoader__.load({
 .fmg-ann-drop{position:absolute;inset:8px;display:flex;align-items:center;justify-content:center;border:1.5px dashed #3e63dd;border-radius:12px;background:rgba(62,99,221,.06);color:#3e63dd;font-size:13px;z-index:10;pointer-events:none}
 `;
     const zh = {
-      releaseCheck: '检查新版', releaseChecking: '检查中…', releaseAuto: '打开设置时检查新版',
-      releasePrivacy: '从 GitHub Releases 检查 lhc1119692022/fmage 的最新稳定版。',
-      releaseUpdate: '发现新版：', releaseHow: '等生成任务结束后，在插件管理器卸载旧版，再到「添加插件」输入：',
-      releaseCurrent: '已是 GitHub 最新稳定版。', releaseAhead: '本地版本高于 GitHub 最新稳定版：', releaseInstalled: '本地版本：',
-      releaseUnpublished: '尚未找到公开发布的稳定版：', releaseUnavailable: '暂时无法核实版本，请稍后再试。',
+      releaseCheck: '检查更新', releaseChecking: '检查中…',
+      releaseUpdate: '新版本', releaseCurrent: '已是最新',
+      releaseUnpublished: '未发布', releaseUnavailable: '检查失败',
       nav: 'Fmage 生图', title: 'Fmage 生图',
       tabProviders: '提供商', tabWorkflows: '工作流', tabSettings: '设置',
       groupDisplay: '界面', groupPaths: '目录', groupRetry: '重试', groupGeneration: '生成', groupTransfer: '配置副本与本机应用',
-      effectivePath: '当前生效配置', effectiveDefault: '默认服务', effectiveActive: '已启用服务',
       effectiveSourceDefault: '本机默认', effectiveSourceEnv: 'FMAGE_CONFIG 覆盖',
-      effectiveNone: '未设置', effectiveNoActive: '暂无已启用服务', copyPath: '复制路径', pathCopied: '已复制生效配置路径。',
+      effectiveNone: '未设置', effectiveNoActive: '暂无已启用服务', copyPath: '复制路径', copyPathShort: '复制', pathCopied: '已复制生效配置路径。',
       transferHint: '“导出副本”仅下载外部 JSON 副本，不会改动本机生效配置；若修改了外部副本，必须通过下方“导入并应用到本机”写入生效路径后才会生效。普通插件升级会保留现有服务、密钥与工作流。',
       exportSanitized: '导出副本（不含密钥）', exportFull: '导出完整副本（含密钥）',
       exportedNotice: '已导出副本 {file}（仅副本文件，未修改本机生效配置）。',
@@ -272,6 +276,8 @@ window.__ModuleLoader__.load({
       importInvalidFile: '所选文件不是有效的 JSON 配置文件。',
       complexity: '复杂度 (complexity)', complexityOff: 'False（不发送）', complexityLow: 'Low', complexityMedium: 'Medium', complexityHigh: 'High',
       complexityHint: '仅对 gpt-image-2.6 系列模型生效，生成与编辑都会发送；2.5 及更早模型永不发送。False 表示不发送，由官方默认按 high 处理。',
+      googleSearch: 'Google 搜索增强 (Google Search)',
+      googleSearchHint: '统一控制 Nano Banana 系列（gemini-generate-content）是否启用 Google Search 联网搜索；Nano Banana 2 / 2.1 / 3 同时启用网页与图片搜索，Nano Banana Pro 启用网页搜索。默认关闭。',
       add: '添加提供商', addWorkflow: '添加工作流', addModel: '添加模型', removeModel: '移除模型',
       modelsSection: '模型列表', modelCount: '{count} 个模型', enableModel: '启用模型 {model}',
       setDefaultModel: '设为默认', defaultModel: '默认模型',
@@ -297,6 +303,8 @@ window.__ModuleLoader__.load({
       annCommentHint: '点击图像以添加评论',
       annDropHere: '松开即在此打开', annDropUnsupported: '拖入的内容不是输入框里的图片。',
       annMustBeFirst: '标记层只能作用于第一张输入图；这张是第 {n} 张。换成第一张，或改用合成。',
+      annMaskMustBeFirst: '硬蒙版只能作用于第一张输入图；这张是第 {n} 张。换成第一张，或改用合成。',
+      annMaskEmpty: '硬蒙版里没有可编辑区域；请先用画笔、方框或椭圆涂选要修改的范围。',
       annExported: '已保存，评论已插入输入框。', annExportedCopy: '已保存，评论已复制。',
       annExportedSilent: '已保存',
       annPending: '已保存（{mode}）· 待发送', annPendingHint: '下一次编辑这张图的生图请求会带上它',
@@ -306,10 +314,11 @@ window.__ModuleLoader__.load({
       annRecentWaiting: '上一次标注（{mode}）已保存，还没有生图请求使用它',
       annRecentReleased: '上一次标注已作废：同一张图被重新上传了',
       annRecentExpired: '上一次标注已失效，没有被使用',
-      annModeMarkup: '分层', annModeFlatten: '合成',
+      annModeMarkup: '分层', annModeMask: '硬蒙版', annModeFlatten: '合成',
       annModeMarkupHint: '把透明标注层作为 markup 单独发送；原图不变，标记由模型抹除。',
+      annModeMaskHint: '把涂抹与框选区域导出为黑白二值硬蒙版（白改黑保）单独发送给 Nano Banana 3；原图不变，未涂抹区域严格保留。',
       annModeFlattenHint: '保存时用合成图替换输入框里的原图，发送前可恢复；标记可能残留在结果里。',
-      annModeUnsupported: '当前模型不是 GPT Image 2.5/2.6，只能用合成。',
+      annModeUnsupported: '当前模型不是 GPT Image 2.5/2.6 或 Nano Banana 3（gemini-generate-content），只能用合成。',
       annModeSeedream: 'Seedream 仅使用合成标记，支持画笔、方框和文字；不发送独立 markup，也不改写提示词。',
       annComment: '评论', annCommentPlaceholder: '添加评论…',
       annToolSelect: '选择', annDone: '完成', annSend: '发送', annRotate: '旋转', annMove: '移动', annDeleteText: '删除文字',
@@ -347,17 +356,14 @@ window.__ModuleLoader__.load({
       invalidJson: '{name} 的输入映射不是有效 JSON', confirmRemove: '移除“{name}”？保存后生效。',
     };
     const en = {
-      releaseCheck: 'Check for updates', releaseChecking: 'Checking…', releaseAuto: 'Check when opening settings',
-      releasePrivacy: 'Checks GitHub Releases for the latest stable release of lhc1119692022/fmage.',
-      releaseUpdate: 'New version:', releaseHow: 'After active jobs finish, uninstall the old plugin and enter this in Add plugin:',
-      releaseCurrent: 'On the latest stable GitHub release.', releaseAhead: 'Local version is ahead of the latest stable GitHub release:', releaseInstalled: 'Installed version:',
-      releaseUnpublished: 'No public stable release found for:', releaseUnavailable: 'Unable to verify the version. Try again later.',
+      releaseCheck: 'Check updates', releaseChecking: 'Checking…',
+      releaseUpdate: 'Update', releaseCurrent: 'Up to date',
+      releaseUnpublished: 'Unpublished', releaseUnavailable: 'Check failed',
       nav: 'Fmage images', title: 'Fmage images',
       tabProviders: 'Providers', tabWorkflows: 'Workflows', tabSettings: 'Settings',
       groupDisplay: 'Interface', groupPaths: 'Folders', groupRetry: 'Retry', groupGeneration: 'Generation', groupTransfer: 'Config copy & local apply',
-      effectivePath: 'Active config', effectiveDefault: 'Default provider', effectiveActive: 'Enabled providers',
       effectiveSourceDefault: 'Local default', effectiveSourceEnv: 'FMAGE_CONFIG override',
-      effectiveNone: 'Not set', effectiveNoActive: 'No enabled providers', copyPath: 'Copy path', pathCopied: 'Active config path copied.',
+      effectiveNone: 'Not set', effectiveNoActive: 'No enabled providers', copyPath: 'Copy path', copyPathShort: 'Copy', pathCopied: 'Active config path copied.',
       transferHint: '"Export copy" only downloads an external JSON copy and never changes the active local config. After editing an external copy, use "Apply to local" below to write it to the active path. Normal plugin upgrades preserve existing providers, keys, and workflows.',
       exportSanitized: 'Export copy (no keys)', exportFull: 'Export full copy (with keys)',
       exportedNotice: 'Exported copy {file} (copy only; active local config unchanged).',
@@ -372,6 +378,8 @@ window.__ModuleLoader__.load({
       importInvalidFile: 'The selected file is not a valid JSON config file.',
       complexity: 'Complexity', complexityOff: 'False (not sent)', complexityLow: 'Low', complexityMedium: 'Medium', complexityHigh: 'High',
       complexityHint: 'Applies only to gpt-image-2.6 series models, on both generation and edits; never sent to 2.5 or earlier. False omits the field, so the API default (high) applies.',
+      googleSearch: 'Google Search grounding',
+      googleSearchHint: 'Applies to Nano Banana series models on gemini-generate-content. Enables web + image search on Nano Banana 2 / 2.1 / 3 and web search on Nano Banana Pro. Off by default.',
       add: 'Add provider', addWorkflow: 'Add workflow', addModel: 'Add model', removeModel: 'Remove model',
       modelsSection: 'Models', modelCount: '{count} models', enableModel: 'Enable model {model}',
       setDefaultModel: 'Set as default', defaultModel: 'Default model',
@@ -397,10 +405,13 @@ window.__ModuleLoader__.load({
       annNeedsComposerImage: 'Annotations only apply to an image in the composer.',
       annSourceGone: 'That image left the composer; pick it again.',
       annMustBeFirst: 'The markup layer applies only to the first input image; this is image {n}. Use the first one, or flatten instead.',
-      annModeMarkup: 'Layer', annModeFlatten: 'Flatten',
+      annMaskMustBeFirst: 'The hard mask applies only to the first input image; this is image {n}. Use the first one, or flatten instead.',
+      annMaskEmpty: 'The hard mask has no editable area yet; paint or box the region to edit first.',
+      annModeMarkup: 'Layer', annModeMask: 'Mask', annModeFlatten: 'Flatten',
       annModeMarkupHint: 'Send the transparent layer as markup; the target image stays untouched and the model removes the marks.',
+      annModeMaskHint: 'Export painted strokes and filled boxes/ellipses as a binary hard mask (white editable, black preserved) for Nano Banana 3; the target image stays untouched.',
       annModeFlattenHint: 'Saving swaps the composer image for a copy with the marks burned in; you can undo it before sending. The marks may survive into the result.',
-      annModeUnsupported: 'This model is not GPT Image 2.5/2.6, so only flatten is available.',
+      annModeUnsupported: 'This model is not GPT Image 2.5/2.6 or Nano Banana 3 (gemini-generate-content), so only flatten is available.',
       annModeSeedream: 'Seedream uses flattened pen, box, and text marks only; no independent markup or prompt rewriting.',
       annComment: 'Comment', annCommentPlaceholder: 'Add a comment…',
       annToolSelect: 'Select', annDone: 'Done', annSend: 'Send', annRotate: 'Rotate', annMove: 'Move', annDeleteText: 'Delete text',
@@ -621,6 +632,7 @@ window.__ModuleLoader__.load({
         retry_on_failure: view.retry_on_failure === true,
         retry_count: String(view.retry_count ?? DEFAULT_RETRY_COUNT),
         complexity: ['low', 'medium', 'high'].includes(view.complexity) ? view.complexity : false,
+        google_search: view.google_search === true,
       };
     };
     /** Retry count stays a string while editing, so the field can be empty mid-edit. */
@@ -675,6 +687,7 @@ window.__ModuleLoader__.load({
         output_dir: draft.output_dir, cache_dir: draft.cache_dir,
         retry_on_failure: draft.retry_on_failure === true, retry_count: retryCountOf(draft.retry_count, t),
         complexity: draft.complexity || false,
+        google_search: draft.google_search === true,
       };
     }
     /** Insertion slot in the original list for dropping before/after a target row. */
@@ -1001,28 +1014,38 @@ window.__ModuleLoader__.load({
         prepend: row => { setDraft(d => ({ ...d, [field]: [row, ...d[field]] })); setDirty(true); },
       };
     }
-    function releaseMessage(result, t) {
-      if (!result) return '';
-      const installed = result.installed ? `${t('releaseInstalled')} ${result.installed} · ` : '';
+    function releaseStatus(result, t) {
+      if (!result) return { text: '', title: '', isUpdate: false };
       switch (result.status) {
         case 'update':
-          return `${t('releaseUpdate')} ${result.installed} → ${result.latest}. ${t('releaseHow')} ${result.installSpec}`;
+          return {
+            text: `${t('releaseUpdate')} ${result.latest}`,
+            title: `${result.installed} → ${result.latest}${result.installSpec ? ` · ${result.installSpec}` : ''}`,
+            isUpdate: true,
+          };
         case 'current':
-          return installed + t('releaseCurrent');
+          return { text: t('releaseCurrent'), title: result.installed ? `v${result.installed}` : '', isUpdate: false };
         case 'ahead':
-          return `${t('releaseAhead')} ${result.installed} > ${result.latest}`;
+          return {
+            text: result.installed ? `v${result.installed}` : t('releaseCurrent'),
+            title: `${result.installed} > ${result.latest}`,
+            isUpdate: false,
+          };
         case 'unpublished':
-          return `${installed}${t('releaseUnpublished')} ${result.repository}`;
+          return {
+            text: t('releaseUnpublished'),
+            title: [result.installed, result.repository].filter(Boolean).join(' · '),
+            isUpdate: false,
+          };
         default:
-          return installed + t('releaseUnavailable');
+          return { text: t('releaseUnavailable'), title: result.installed ? `v${result.installed}` : '', isUpdate: false };
       }
     }
 
     function ReleaseNotice({ t }) {
       const preferenceKey = 'dsh-fmage:check-releases-on-settings';
-      const [auto, setAuto] = useState(() => {
+      const [auto] = useState(() => {
         try {
-          // Preserve an earlier opt-out when migrating the release source.
           const saved = window.localStorage.getItem(preferenceKey) ?? window.localStorage.getItem('dsh-fmage:check-npm-on-settings');
           return saved !== '0';
         } catch {
@@ -1056,21 +1079,16 @@ window.__ModuleLoader__.load({
           active.current = null;
         };
       }, [auto, check]);
-      const toggle = () => {
-        const enabled = !auto;
-        try {
-          window.localStorage.setItem(preferenceKey, enabled ? '1' : '0');
-        } catch { /* Keep the preference in memory if storage is unavailable. */ }
-        setBusy(false);
-        setAuto(enabled);
-      };
-      const message = releaseMessage(result, t);
-      return h('div', { className: 'fmg-effective' },
-        h('div', { className: 'fmg-effective-row' },
-          h(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: check }, t(busy ? 'releaseChecking' : 'releaseCheck')),
-          h('label', { className: 'fmg-toggle-item' }, h('input', { type: 'checkbox', style: { width: 'auto' }, checked: auto, onChange: toggle }), t('releaseAuto'))),
-        h('p', { className: 'fmg-hint' }, t('releasePrivacy')),
-        h('span', { role: 'status', 'aria-live': 'polite' }, message));
+      const status = releaseStatus(result, t);
+      return h('div', { className: 'fmg-release' },
+        status.text
+          ? h('span', {
+            role: 'status', 'aria-live': 'polite',
+            className: `fmg-release-status${status.isUpdate ? ' is-update' : ''}`,
+            title: status.title || undefined,
+          }, status.text)
+          : null,
+        h('button', { type: 'button', className: 'fmg-meta-btn', disabled: busy, onClick: check }, t(busy ? 'releaseChecking' : 'releaseCheck')));
     }
 
     function FmageSection({ t }) {
@@ -1341,6 +1359,14 @@ window.__ModuleLoader__.load({
               onChange: e => set({ complexity: e.target.value === 'false' ? false : e.target.value }),
             }, [['false', 'complexityOff'], ['low', 'complexityLow'], ['medium', 'complexityMedium'], ['high', 'complexityHigh']]
               .map(([value, label]) => h('option', { key: value, value }, t(label)))) })),
+          h('div', { key: 'google-search', className: 'fmg-setting' },
+            h('div', { className: 'fmg-setting-main' },
+              h('span', { className: 'fmg-setting-title' }, t('googleSearch')),
+              h('p', { className: 'fmg-hint' }, t('googleSearchHint'))),
+            h(Switch, {
+              checked: draft.google_search, label: t('googleSearch'),
+              onChange: google_search => set({ google_search }),
+            })),
         ]), group('transfer', t('groupTransfer'), [
           h('p', { key: 'i', className: 'fmg-intro' }, t('transferHint')),
           h('div', { key: 'exp', className: 'fmg-transfer-row' },
@@ -1382,32 +1408,19 @@ window.__ModuleLoader__.load({
               h(Button, { size: 'sm', variant: 'ghost', disabled: busy, onClick: () => { setPendingImport(null); if (importInputRef.current) importInputRef.current.value = ''; } }, t('importCancel')))) : null,
         ])],
       };
-      const activeNames = Array.isArray(view.active_providers)
-        ? view.active_providers
-        : (view.providers || []).filter(p => p.enabled).map(p => p.name);
-      const effectiveDefault = view.default_provider || activeNames[0] || '';
-      const effectiveDefaultModel = view.default_provider_model
-        || ((view.providers || []).find(p => p.name === effectiveDefault)?.model ?? '');
       const isEnvOverride = view.config_source === 'FMAGE_CONFIG';
+      const sourceLabel = t(isEnvOverride ? 'effectiveSourceEnv' : 'effectiveSourceDefault');
       return h('section', { className: 'fmg', 'aria-labelledby': 'fmg-title' },
-        // Title, effective config summary, and tabs stay outside the scroll region.
+        // Title, single-line config + update bar, and tabs stay outside the scroll region.
         h('div', { className: 'fmg-top' },
           h('h3', { id: 'fmg-title' }, t('title')),
-          h(ReleaseNotice, { t }),
           h('div', { className: 'fmg-effective', 'data-config-source': view.config_source || 'host-default' },
-            h('div', { className: 'fmg-effective-row' },
-              h('span', { className: 'fmg-effective-label' }, t('effectivePath')),
-              h('span', { className: `fmg-badge${isEnvOverride ? ' fmg-badge-env' : ''}` },
-                t(isEnvOverride ? 'effectiveSourceEnv' : 'effectiveSourceDefault')),
-              h('span', { className: 'fmg-path' }, view.path),
-              h(Button, { size: 'sm', variant: 'ghost', onClick: () => void copyActivePath() }, t('copyPath'))),
-            h('div', { className: 'fmg-effective-row' },
-              h('span', { className: 'fmg-effective-label' }, t('effectiveDefault')),
-              h('span', null, effectiveDefault
-                ? `${effectiveDefault}${effectiveDefaultModel ? ` (${effectiveDefaultModel})` : ''}`
-                : t('effectiveNone')),
-              h('span', { className: 'fmg-effective-label' }, t('effectiveActive')),
-              h('span', null, activeNames.length ? `${activeNames.length} (${activeNames.join(', ')})` : t('effectiveNoActive')))),
+            h('div', { className: 'fmg-effective-config' },
+              isEnvOverride ? h('span', { className: 'fmg-badge fmg-badge-env', title: sourceLabel }, 'FMAGE_CONFIG') : null,
+              h('span', { className: 'fmg-path', title: `${sourceLabel}: ${view.path}` }, view.path),
+              h('button', { type: 'button', className: 'fmg-meta-btn', title: t('copyPath'), onClick: () => void copyActivePath() }, t('copyPathShort'))),
+            h('span', { className: 'fmg-meta-sep', 'aria-hidden': true }),
+            h(ReleaseNotice, { t })),
           view.exists ? null : h('p', { className: 'fmg-intro' }, t('noFile')),
           h('div', { className: 'fmg-tabs', role: 'tablist' }, tabs.map(([id, label]) => h('button', {
             key: id, type: 'button', role: 'tab', id: `fmg-tab-${id}`, 'aria-selected': tab === id, 'aria-controls': `fmg-panel-${id}`,
@@ -1436,6 +1449,7 @@ window.__ModuleLoader__.load({
     const ANN_KIND = 'fmage-annotation';
     const ANN_TAB_ID = 'dsh-fmage/annotation';
     const ANN_MODEL = /gpt[-_\s]+image[-_\s]+2\.[56](?:\.[0-9]+)*(?=$|[^a-z0-9.])/i;
+    const ANN_MASK_MODEL = /^(?:gemini-)?nano-banana-3$/i;
     const ANN_COLORS = ['#e5484d', '#f5a524', '#12a594', '#4c78ff'];
     // Marks belong to one composer attachment, not to the picture: a draft is
     // keyed by the attachment's object URL (new for every upload) and kept in
@@ -1467,13 +1481,19 @@ window.__ModuleLoader__.load({
     // shows 合成 but keeps the stored choice for when it is back.
     const ANN_MODE_KEY = 'dsh-fmage/annotation-mode';
     function storedAnnMode() {
-      try { return window.localStorage.getItem(ANN_MODE_KEY) === 'markup' ? 'markup' : 'flatten'; } catch { return 'flatten'; }
+      try {
+        const value = window.localStorage.getItem(ANN_MODE_KEY);
+        return value === 'markup' || value === 'mask' ? value : 'flatten';
+      } catch {
+        return 'flatten';
+      }
     }
     function storeAnnMode(value) {
       try { window.localStorage.setItem(ANN_MODE_KEY, value); } catch { /* storage unavailable */ }
     }
 
     function isMarkupModel(model) { return ANN_MODEL.test(String(model || '')); }
+    function isHardMaskModel(model) { return ANN_MASK_MODEL.test(String(model || '').trim()); }
 
     // Draft images keep their browser object URL, so the rail is the only place
     // the bytes are reachable before send. Read-only: no state is touched.
@@ -1854,10 +1874,11 @@ window.__ModuleLoader__.load({
 
     const polyPoints = points => (points || []).map(point => `${point.x},${point.y}`).join(' ');
 
-    function renderShape(shape) {
+    function renderShape(shape, maskMode = false) {
       const stroke = {
         stroke: shape.color, strokeWidth: shape.width, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round',
       };
+      const maskFill = maskMode ? { fill: shape.color, fillOpacity: 0.35 } : {};
       if (shape.type === 'arrow') {
         return h('g', { key: shape.id },
           h('line', { ...stroke, x1: shape.x1, y1: shape.y1, x2: shape.x2, y2: shape.y2 }),
@@ -1866,11 +1887,11 @@ window.__ModuleLoader__.load({
             points: arrowHead({ x: shape.x1, y: shape.y1 }, { x: shape.x2, y: shape.y2 }, shape.width * 3.2),
           }));
       }
-      if (shape.type === 'rect') return h('rect', { key: shape.id, ...stroke, ...boxOf(shape) });
+      if (shape.type === 'rect') return h('rect', { key: shape.id, ...stroke, ...maskFill, ...boxOf(shape) });
       if (shape.type === 'ellipse') {
         const box = boxOf(shape);
         return h('ellipse', {
-          key: shape.id, ...stroke,
+          key: shape.id, ...stroke, ...maskFill,
           cx: box.x + box.width / 2, cy: box.y + box.height / 2, rx: box.width / 2, ry: box.height / 2,
         });
       }
@@ -1889,7 +1910,7 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    function drawShape(ctx, shape) {
+    function drawShape(ctx, shape, { fillAreas = false } = {}) {
       ctx.save();
       ctx.strokeStyle = shape.color;
       ctx.fillStyle = shape.color;
@@ -1916,13 +1937,16 @@ window.__ModuleLoader__.load({
         ctx.beginPath();
         if (shape.type === 'rect') ctx.rect(box.x, box.y, box.width, box.height);
         else ctx.ellipse(box.x + box.width / 2, box.y + box.height / 2, box.width / 2, box.height / 2, 0, 0, Math.PI * 2);
+        if (fillAreas) ctx.fill();
         ctx.stroke();
       } else if (shape.type === 'pen') {
         ctx.beginPath();
-        (shape.points || []).forEach((point, index) => {
+        const points = shape.points || [];
+        points.forEach((point, index) => {
           if (index === 0) ctx.moveTo(point.x, point.y);
           else ctx.lineTo(point.x, point.y);
         });
+        if (points.length === 1) ctx.lineTo(points[0].x + 0.01, points[0].y);
         ctx.stroke();
       } else if (shape.type === 'text') {
         const box = textBox(shape);
@@ -1941,9 +1965,9 @@ window.__ModuleLoader__.load({
     }
 
     /** Paint the shapes in order; an eraser stroke removes only what was drawn before it. */
-    function drawShapes(ctx, shapes) {
+    function drawShapes(ctx, shapes, options = {}) {
       shapes.forEach(shape => {
-        if (shape.type !== 'erase') { drawShape(ctx, shape); return; }
+        if (shape.type !== 'erase') { drawShape(ctx, shape, options); return; }
         ctx.save();
         ctx.globalCompositeOperation = 'destination-out';
         ctx.strokeStyle = '#000';
@@ -1959,6 +1983,35 @@ window.__ModuleLoader__.load({
         ctx.stroke();
         ctx.restore();
       });
+    }
+
+    /** Export shapes as a strict monochrome PNG hard mask (white = edit, black = keep). */
+    function buildBinaryMaskCanvas(width, height, shapes) {
+      const alphaCanvas = document.createElement('canvas');
+      alphaCanvas.width = width;
+      alphaCanvas.height = height;
+      const alphaCtx = alphaCanvas.getContext('2d', { willReadFrequently: true });
+      drawShapes(alphaCtx, shapes, { fillAreas: true });
+      const src = alphaCtx.getImageData(0, 0, width, height).data;
+
+      const maskCanvas = document.createElement('canvas');
+      maskCanvas.width = width;
+      maskCanvas.height = height;
+      const maskCtx = maskCanvas.getContext('2d');
+      const out = maskCtx.createImageData(width, height);
+      const dst = out.data;
+      let hasEditable = false;
+      for (let i = 0; i < src.length; i += 4) {
+        const white = src[i + 3] > 0;
+        if (white) hasEditable = true;
+        const value = white ? 255 : 0;
+        dst[i] = value;
+        dst[i + 1] = value;
+        dst[i + 2] = value;
+        dst[i + 3] = 255;
+      }
+      maskCtx.putImageData(out, 0, 0);
+      return { canvas: maskCanvas, hasEditable };
     }
 
     // Glyphs are Lucide icons (ISC licence, lucide.dev) on their 24px grid with
@@ -2055,9 +2108,10 @@ window.__ModuleLoader__.load({
       const [stroke, setStroke] = useState(6);
       const [sliding, setSliding] = useState(false);
       const [preferredMode, setPreferredMode] = useState(storedAnnMode);
-      const [capable, setCapable] = useState(false);
+      const [layerChannel, setLayerChannel] = useState(null);
       const [seedream, setSeedream] = useState(false);
-      const mode = capable && preferredMode === 'markup' ? 'markup' : 'flatten';
+      const capable = Boolean(layerChannel);
+      const mode = layerChannel && preferredMode !== 'flatten' ? layerChannel : 'flatten';
       const [busy, setBusy] = useState(false);
       const [toast, setToast] = useState(null);
       const [view, setView] = useState({ zoom: 1, x: 0, y: 0 });
@@ -2138,8 +2192,11 @@ window.__ModuleLoader__.load({
             const activeModel = activeModels.find(m => m.model === (config.default_model || config.default_provider_model))
               || activeModels[0]
               || (active ? { transport: active.transport, model: active.model } : null);
-            const supported = Boolean(activeModel) && activeModel.transport === 'openai-images' && isMarkupModel(activeModel.model);
-            setCapable(supported);
+            const channel = !activeModel ? null
+              : activeModel.transport === 'openai-images' && isMarkupModel(activeModel.model) ? 'markup'
+                : activeModel.transport === 'gemini-generate-content' && isHardMaskModel(activeModel.model) ? 'mask'
+                  : null;
+            setLayerChannel(channel);
             setSeedream(isSeedreamTransport(activeModel?.transport));
           }).catch(() => { /* config unavailable: keep the current mode */ });
         };
@@ -2736,10 +2793,10 @@ window.__ModuleLoader__.load({
       const exportAnnotation = async () => {
         if (!source || busy) return;
         if (source.draftIndex === null) { notify(t('annNeedsComposerImage'), true); return; }
-        // 分层/合成 applies to drawn marks only; comments travel as prompt text.
+        // 分层/硬蒙版/合成 applies to drawn marks only; comments travel as prompt text.
         const marked = shapes.some(shape => shape.type !== 'erase');
-        if (marked && mode === 'markup' && source.draftIndex !== 0) {
-          notify(t('annMustBeFirst', { n: String(source.draftIndex + 1) }), true);
+        if (marked && (mode === 'markup' || mode === 'mask') && source.draftIndex !== 0) {
+          notify(t(mode === 'mask' ? 'annMaskMustBeFirst' : 'annMustBeFirst', { n: String(source.draftIndex + 1) }), true);
           return;
         }
         if (!composerImages().some(item => item.url === source.url)) {
@@ -2801,10 +2858,20 @@ window.__ModuleLoader__.load({
             // Could not swap: the edit flattens the saved layer instead.
             keys = ['annFallback', 'annFallbackCopy', 'annFallbackSilent'];
           }
-          const layer = document.createElement('canvas');
-          layer.width = source.width;
-          layer.height = source.height;
-          drawShapes(layer.getContext('2d'), shapes);
+          let layer;
+          if (mode === 'mask') {
+            const built = buildBinaryMaskCanvas(source.width, source.height, shapes);
+            if (!built.hasEditable) {
+              notify(t('annMaskEmpty'), true);
+              return;
+            }
+            layer = built.canvas;
+          } else {
+            layer = document.createElement('canvas');
+            layer.width = source.width;
+            layer.height = source.height;
+            drawShapes(layer.getContext('2d'), shapes);
+          }
           const layerData = await blobToDataUrl(await pngBlobOf(layer));
           // Bind the layer to this picture so it only goes with an edit of it.
           const [sha256, fingerprint] = await Promise.all([
@@ -2852,7 +2919,7 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const modeName = value => (value === 'markup' ? t('annModeMarkup') : t('annModeFlatten'));
+      const modeName = value => (value === 'markup' ? t('annModeMarkup') : value === 'mask' ? t('annModeMask') : t('annModeFlatten'));
       const savedEntry = source ? annSaved.get(source.url) : null;
       const savedStale = Boolean(savedEntry) && (savedEntry.shapes !== shapes || savedEntry.mode !== mode
         || savedEntry.signature !== JSON.stringify(normalizedComments(comments)));
@@ -2937,21 +3004,24 @@ window.__ModuleLoader__.load({
         type: 'button', className: className || 'fmg-ann-tb', ...props,
       }, annGlyph(ANN_ICONS[name]), h('span', null, label));
 
+      const layerLabel = layerChannel === 'mask' ? t('annModeMask') : t('annModeMarkup');
       const modeTitle = seedream ? t('annModeSeedream') : !capable ? t('annModeUnsupported')
-        : mode === 'markup' ? t('annModeMarkupHint') : t('annModeFlattenHint');
+        : mode === 'mask' ? t('annModeMaskHint')
+          : mode === 'markup' ? t('annModeMarkupHint')
+            : t('annModeFlattenHint');
 
       const mainBar = h('div', { className: 'fmg-ann-bar', role: 'toolbar', onPointerDown: stopUi },
         textButton('annotate', t('annAnnotate'), { onClick: () => { setMenu('draw'); setEditing(null); } }),
         textButton('comment', t('annAddComment'), { onClick: () => { setMenu('comment'); setSelected(null); } }),
         h('button', {
           type: 'button', className: 'fmg-ann-tb fmg-ann-mode', title: modeTitle,
-          'aria-label': `${t('annModeFlatten')}/${t('annModeMarkup')}`,
+          'aria-label': `${t('annModeFlatten')}/${layerLabel}`,
           // Not `disabled`: a disabled button shows no tooltip, and the user
-          // should learn why 分层 is unavailable.
+          // should learn why 分层 / 硬蒙版 is unavailable.
           'aria-disabled': !capable,
           onClick: () => {
             if (!capable) { notify(modeTitle, true); return; }
-            const next = mode === 'markup' ? 'flatten' : 'markup';
+            const next = mode === layerChannel ? 'flatten' : layerChannel;
             setPreferredMode(next);
             storeAnnMode(next);
           },
@@ -2959,7 +3029,7 @@ window.__ModuleLoader__.load({
           annGlyph(ANN_ICONS.layers),
           h('span', { className: mode === 'flatten' ? 'is-on' : 'is-off' }, t('annModeFlatten')),
           h('span', { className: 'is-slash', 'aria-hidden': true }, '/'),
-          h('span', { className: mode === 'markup' ? 'is-on' : 'is-off' }, t('annModeMarkup'))),
+          h('span', { className: mode === layerChannel ? 'is-on' : 'is-off' }, layerLabel)),
         h('span', { className: 'fmg-ann-sep', 'aria-hidden': true }),
         textButton('save', busy ? t('annExporting') : t('annExport'), {
           disabled: busy, onClick: () => { void exportAnnotation(); },
@@ -3205,7 +3275,7 @@ window.__ModuleLoader__.load({
                 if (shape.type === 'erase') {
                   return painted.length ? [h('g', { key: `erase-${shape.id}`, mask: `url(#fmg-ann-erase-${shape.id})` }, painted)] : painted;
                 }
-                return shape.id === hiddenText ? painted : [...painted, renderShape(shape)];
+                return shape.id === hiddenText ? painted : [...painted, renderShape(shape, mode === 'mask')];
               }, []))),
           h('div', { className: 'fmg-ann-layer' }, overlays),
           menu === 'draw' && ANN_STROKE_TOOLS.includes(tool) ? slider : null,

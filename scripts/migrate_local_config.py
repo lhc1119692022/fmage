@@ -32,8 +32,8 @@ GPT_IMAGE_MODEL_PATTERN = re.compile(
 )
 # A fresh retry is a new paid provider request, so it stays opt-in.
 RETRY_DEFAULTS = {"retry_on_failure": False, "retry_count": 2}
-# gpt-image-2.6 complexity switch: false never sends the field.
-GENERATION_DEFAULTS = {"complexity": False}
+# Global generation switches: false never sends the field.
+GENERATION_DEFAULTS = {"complexity": False, "google_search": False}
 LEGACY_SEEDREAM_COMPAT_TRANSPORTS = {"seedream-apimart", "seedream-seedrouter"}
 SEEDREAM_TRANSPORTS = {"seedream-ark", "seedream-compat"}
 

@@ -667,8 +667,34 @@ class TransparentBackgroundTests(unittest.TestCase):
     def test_transparent_background_is_restricted_to_gpt_image_models(self) -> None:
         args = shape_args("legacy-image-model")
         args.background = "transparent"
-        with self.assertRaisesRegex(ValueError, "only for GPT Image models"):
+        with self.assertRaisesRegex(ValueError, "only for GPT Image and Nano Banana 3 models"):
             transport.validate_common(args)
+
+    def test_nano_banana_3_supports_transparent_background_and_8k_sizes_on_openai_images(self) -> None:
+        args = shape_args("gemini-nano-banana-3")
+        args.aspect = "16:9"
+        args.resolution = "8k"
+        args.background = "transparent"
+        args.output_format = "png"
+        transport.validate_common(args)
+        size, notes = transport.resolve_size(args, [])
+        self.assertEqual(size, "10880x6120")
+        self.assertIn("nano_banana_3_official_size_8k_16x9", notes)
+        payload = transport.common_payload(args, "transparent 8k asset", size)
+        self.assertEqual(payload["background"], "transparent")
+        self.assertEqual(payload["size"], "10880x6120")
+
+        extreme = shape_args("nano-banana-3")
+        extreme.aspect = "1:8"
+        extreme.resolution = "4K"
+        size_1_8, _ = transport.resolve_size(extreme, [])
+        self.assertEqual(size_1_8, "1408x11264")
+
+        explicit_8k = shape_args("gemini-nano-banana-3")
+        explicit_8k.size = "8192x8192"
+        size_explicit, explicit_notes = transport.resolve_size(explicit_8k, [])
+        self.assertEqual(size_explicit, "8192x8192")
+        self.assertIn("nano_banana_3_explicit_pixels_preserved", explicit_notes)
 
     def test_transparent_png_bytes_preserve_the_alpha_channel_when_saved(self) -> None:
         image = Image.new("RGBA", (2, 2), (10, 20, 30, 0))

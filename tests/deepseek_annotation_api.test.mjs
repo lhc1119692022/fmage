@@ -117,6 +117,15 @@ test('an unknown mode or missing canvas is refused', async t => {
   await assert.rejects(api.save({ mode: 'markup', layer: dataUrl() }), /width and height/);
 });
 
+test('mask mode saves and reads as a binary hard mask entry', async t => {
+  const { api } = await fixture(t);
+  const saved = await api.save({ ...base(), mode: 'mask' });
+  assert.equal(saved.mode, 'mask');
+  const read = await api.read({ id: saved.id });
+  assert.equal(read.mode, 'mask');
+  assert.equal(read.layer, saved.layer);
+});
+
 test('empty comment text is refused before anything is written', async t => {
   const { api } = await fixture(t);
   await assert.rejects(api.save({ ...base(), comments: [{ text: '   ' }] }), /text is empty/);

@@ -130,12 +130,36 @@ def resolve_marketplace(cli: Path) -> str:
     return DEFAULT_MARKETPLACE
 
 
+def _semver_core(version: str) -> tuple[int, int, int] | None:
+    core = version.split("+", 1)[0].split("-", 1)[0].strip()
+    parts = core.split(".")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        return None
+    return (int(parts[0]), int(parts[1]), int(parts[2]))
+
+
+def _resolved_base_version(manifest_base: str) -> str:
+    pkg_path = PLUGIN_ROOT / "package.json"
+    if not pkg_path.is_file():
+        return manifest_base
+    try:
+        pkg_version = str(json.loads(pkg_path.read_text(encoding="utf-8")).get("version", "")).split("+", 1)[0].strip()
+    except (OSError, ValueError):
+        return manifest_base
+    pkg_core = _semver_core(pkg_version)
+    manifest_core = _semver_core(manifest_base)
+    if pkg_core is not None and manifest_core is not None and pkg_core > manifest_core:
+        return pkg_version
+    return manifest_base
+
+
 def compute_next_version(old_version: str = "", timestamp: str | None = None) -> str:
     manifest_path = PLUGIN_ROOT / ".codex-plugin" / "plugin.json"
     payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     base_version = str(payload.get("version", "")).split("+", 1)[0]
     if not base_version:
         raise RuntimeError(f"Plugin manifest has no usable version: {manifest_path}")
+    base_version = _resolved_base_version(base_version)
     stamp = timestamp or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     old_token = old_version.rsplit(".", 1)[-1] if old_version else ""
     if timestamp is None and old_token.isdigit() and len(old_token) == 14 and stamp <= old_token:
@@ -154,6 +178,7 @@ def bump_cachebuster(timestamp: str | None = None) -> None:
     base_version = str(payload.get("version", "")).split("+", 1)[0]
     if not base_version:
         raise RuntimeError(f"Plugin manifest has no usable version: {manifest_path}")
+    base_version = _resolved_base_version(base_version)
     stamp = timestamp or datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     payload["version"] = f"{base_version}+codex.{stamp}"
     manifest_path.write_text(

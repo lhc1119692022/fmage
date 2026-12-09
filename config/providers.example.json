@@ -45,6 +45,7 @@
   "retry_on_failure": false,
   "retry_count": 2,
   "complexity": false,
+  "google_search": false,
   "output_dir": "",
   "cache_dir": "",
   "providers": {
@@ -108,6 +109,12 @@
       "model": "gemini-nano-banana-2.1",
       "api_key": "",
       "generation_config_format": "response-format"
+    },
+    "nano-banana-3": {
+      "transport": "gemini-generate-content",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "model": "gemini-nano-banana-3",
+      "api_key": ""
     }
   }
 }

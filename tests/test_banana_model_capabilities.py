@@ -15,7 +15,10 @@ from migrate_local_config import migrate_payload
 
 class BananaCapabilitiesTests(unittest.TestCase):
     def test_only_three_families_and_transport_independent_aliases(self):
-        self.assertEqual(set(banana_models.MODEL_CAPABILITIES), {"nano-banana-pro", "nano-banana-2", "nano-banana-2.1"})
+        self.assertEqual(
+            set(banana_models.MODEL_CAPABILITIES),
+            {"nano-banana-pro", "nano-banana-2", "nano-banana-2.1", "nano-banana-3"},
+        )
         for protocol in ("gemini-generate-content", "openai-images"):
             for wire_id, canonical in banana_models.MODEL_ALIASES.items():
                 model = banana_models.resolve_model(protocol, wire_id)

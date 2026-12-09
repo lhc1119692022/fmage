@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import banana_models
 from transport_common import (
     timeout_seconds,
     STATUS_QUERY_TIMEOUT_SECONDS,
@@ -102,6 +103,28 @@ def supports_extended_quality(model: str | None) -> bool:
 
 def is_gpt_image_model(model: str | None) -> bool:
     return bool(GPT_IMAGE_MODEL_PATTERNS["gpt-image"].search(model or ""))
+
+
+def banana_capability(model: str | None) -> dict[str, Any] | None:
+    return banana_models.resolve_model("openai-images", model or "", required=False)
+
+
+def is_banana_3_model(model: str | None) -> bool:
+    capability = banana_capability(model)
+    return bool(capability and capability.get("canonical_model") == "nano-banana-3")
+
+
+def supports_transparent_background(model: str | None) -> bool:
+    if is_gpt_image_model(model):
+        return True
+    capability = banana_capability(model)
+    return bool(capability and capability.get("supports_background"))
+
+
+BANANA_3_MIN_EDGE = 16
+BANANA_3_MAX_EDGE = 22528
+BANANA_3_MAX_PIXELS = 8192 * 8192
+BANANA_3_MAX_RATIO = 8.0
 
 
 # Families whose edits accept a separate transparent `markup` layer. The API
@@ -759,6 +782,94 @@ def selected_resolution(args: argparse.Namespace) -> tuple[str, list[str]]:
     return default, [f"default_resolution_{default}"]
 
 
+def banana_3_size_from_aspect(model: str, aspect: float, resolution: str | None) -> tuple[str, list[str]]:
+    notes: list[str] = []
+    if not resolution or resolution.lower() == "auto":
+        return "auto", ["auto_size_without_resolution_tier"]
+    canonical_resolution = banana_models.validate_resolution("openai-images", model, resolution)
+    if aspect > BANANA_3_MAX_RATIO:
+        aspect = BANANA_3_MAX_RATIO
+        notes.append("aspect_clamped_to_8_to_1")
+    elif aspect < 1 / BANANA_3_MAX_RATIO:
+        aspect = 1 / BANANA_3_MAX_RATIO
+        notes.append("aspect_clamped_to_1_to_8")
+    matched_aspect = banana_models.nearest_aspect_ratio("openai-images", model, aspect)
+    official = banana_models.official_size_for("openai-images", model, canonical_resolution, matched_aspect)
+    if not official:
+        raise ValueError(f"No official Nano Banana 3 size for {canonical_resolution}@{matched_aspect}.")
+    notes.append(f"nano_banana_3_official_size_{canonical_resolution.lower()}_{matched_aspect.replace(':', 'x')}")
+    return official, notes
+
+
+def normalize_banana_3_explicit_size(model: str, width: int, height: int) -> tuple[str, list[str]]:
+    if width <= 0 or height <= 0:
+        raise ValueError(f"Invalid size '{width}x{height}'.")
+    ratio = max(width, height) / min(width, height)
+    if (
+        min(width, height) >= BANANA_3_MIN_EDGE
+        and max(width, height) <= BANANA_3_MAX_EDGE
+        and width * height <= BANANA_3_MAX_PIXELS
+        and ratio <= BANANA_3_MAX_RATIO
+    ):
+        return f"{width}x{height}", ["nano_banana_3_explicit_pixels_preserved"]
+    tier = banana_models.resolution_from_dimensions("openai-images", model, width, height)
+    size, notes = banana_3_size_from_aspect(model, width / height, tier)
+    return size, ["nano_banana_3_explicit_size_mapped_to_official_table", *notes]
+
+
+def resolve_banana_3_size(
+    args: argparse.Namespace, image_paths: list[Path], primary_index: int = 0
+) -> tuple[str, list[str]]:
+    if args.size:
+        if args.size.lower() == "auto":
+            return "auto", ["explicit_auto_size"]
+        width, height = parse_size(args.size) or (0, 0)
+        return normalize_banana_3_explicit_size(args.model, width, height)
+
+    notes: list[str] = []
+    prompt_size = parse_prompt_size(read_prompt(args))
+    if prompt_size:
+        size, size_notes = normalize_banana_3_explicit_size(args.model, *prompt_size)
+        notes.append(f"explicit_prompt_size_{prompt_size[0]}x{prompt_size[1]}")
+        return size, notes + size_notes
+
+    aspect = parse_aspect(args.aspect) if args.aspect else None
+    if aspect is None:
+        prompt_aspect, prompt_token = parse_prompt_aspect(read_prompt(args))
+        if prompt_aspect is not None:
+            aspect = prompt_aspect
+            notes.append(f"explicit_prompt_aspect_{prompt_token}")
+
+    if aspect is None and args.command == "edit" and image_paths:
+        dimensions = image_dimensions(image_paths[primary_index])
+        if dimensions:
+            aspect = dimensions[0] / dimensions[1]
+            reference_note = "from_first_reference_image" if primary_index == 0 else "from_primary_reference_image"
+            if not args.resolution or args.resolution.lower() == "auto":
+                size, size_notes = normalize_banana_3_explicit_size(args.model, dimensions[0], dimensions[1])
+                return size, [reference_note, *size_notes]
+            notes.append(reference_note)
+
+    if aspect is None:
+        inferred_aspect, aspect_note = infer_aspect_from_prompt(read_prompt(args))
+        if inferred_aspect is not None:
+            aspect = inferred_aspect
+            if aspect_note:
+                notes.append(aspect_note)
+
+    if aspect is not None:
+        resolution, resolution_notes = selected_resolution(args)
+        notes.extend(resolution_notes)
+        size, size_notes = banana_3_size_from_aspect(args.model, aspect, resolution)
+        return size, notes + size_notes
+
+    if args.resolution and args.resolution.lower() != "auto":
+        size, size_notes = banana_3_size_from_aspect(args.model, 1.0, args.resolution)
+        return size, ["square_size_from_resolution_without_aspect"] + size_notes
+
+    return "auto", ["auto_size_without_framing_signal"]
+
+
 def resolve_size(args: argparse.Namespace, image_paths: list[Path], primary_index: int = 0) -> tuple[str, list[str]]:
     output_format = getattr(args, "output_format", None)
     if output_format == "gif":
@@ -767,6 +878,8 @@ def resolve_size(args: argparse.Namespace, image_paths: list[Path], primary_inde
     if output_format == "svg":
         # SVG size describes only the internal reference image; pass it unchanged.
         return (args.size or "auto"), ["svg_size_unchecked"]
+    if is_banana_3_model(args.model):
+        return resolve_banana_3_size(args, image_paths, primary_index)
     if args.size:
         if args.size.lower() == "auto":
             return "auto", ["explicit_auto_size"]
@@ -1229,8 +1342,8 @@ def validate_common(args: argparse.Namespace) -> None:
         raise ValueError(
             "--quality xhigh and --quality max are supported only for gpt-image-2.5 and gpt-image-2.6 series models."
         )
-    if args.background == "transparent" and not is_gpt_image_model(args.model):
-        raise ValueError("Transparent backgrounds are supported only for GPT Image models.")
+    if args.background == "transparent" and not supports_transparent_background(args.model):
+        raise ValueError("Transparent backgrounds are supported only for GPT Image and Nano Banana 3 models.")
     if args.background == "transparent" and args.output_format == "jpeg":
         raise ValueError("--background transparent requires --output-format png or webp.")
     if args.output_compression is not None:

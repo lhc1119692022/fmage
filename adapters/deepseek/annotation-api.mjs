@@ -140,8 +140,8 @@ function uploadOf(value) {
 }
 
 function metaOf(body) {
-  const mode = body.mode === 'flatten' ? 'flatten' : body.mode === 'markup' ? 'markup' : '';
-  if (!mode) throw new AnnotationError('mode must be "markup" or "flatten".');
+  const mode = body.mode === 'flatten' || body.mode === 'markup' || body.mode === 'mask' ? body.mode : '';
+  if (!mode) throw new AnnotationError('mode must be "markup", "mask", or "flatten".');
   const width = Number(body.width);
   const height = Number(body.height);
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {

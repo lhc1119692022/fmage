@@ -143,6 +143,14 @@ class CachebusterTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no usable version"):
             rlr.bump_cachebuster()
 
+    def test_promotes_stale_manifest_base_version_from_package_json(self):
+        (self.root / "package.json").write_text(
+            json.dumps({"name": "dsh-fmage", "version": "0.1.1"}) + "\n", encoding="utf-8"
+        )
+        self.assertEqual(rlr.compute_next_version(timestamp="20261209030000"), "0.1.1+codex.20261209030000")
+        rlr.bump_cachebuster("20261209030000")
+        self.assertEqual(self.read()["version"], "0.1.1+codex.20261209030000")
+
 
 if __name__ == "__main__":
     unittest.main()

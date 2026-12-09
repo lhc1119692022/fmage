@@ -102,11 +102,14 @@ If `FMAGE_CONFIG` was used, add one short note that it overrides the default.
   Explicit /v1 and /v1beta base paths are preserved; unversioned URLs default to /v1beta.
   generation_config_format defaults to image-config (generationConfig.imageConfig).
   Set response-format for APIs using generationConfig.responseFormat.image, as in the supplied v1 documentation.
-- Nano Banana supports only Pro, 2, and 2.1. Aliases share capabilities across transports:
+- Nano Banana supports Pro, 2, 2.1, and 3. Aliases share capabilities across transports:
   nano-banana-pro and gemini-3-pro-image[-preview]; nano-banana-2 and
-  gemini-3.1-flash-image[-preview]; nano-banana-2.1 and gemini-nano-banana-2.1.
-  Always preserve the configured wire model ID. Pro supports 1K/2K/4K; 2 adds 512px;
-  2.1 supports 1K/2K/4K and minimal/medium/high thinking (default medium).
+  gemini-3.1-flash-image[-preview]; nano-banana-2.1 and gemini-nano-banana-2.1;
+  nano-banana-3 and gemini-nano-banana-3. Always preserve the configured wire model ID.
+  Pro supports 1K/2K/4K; 2 adds 512px; 2.1 supports 1K/2K/4K and minimal/medium/high thinking (default medium);
+  3 supports 1K/2K/4K/8K, minimal/medium/high thinking (default medium), native `background` (`imageConfig.background`),
+  and binary PNG hard mask editing (`BASE_IMAGE` + `MASK`), requiring `/v1beta` and `generation_config_format="image-config"`
+  on `gemini-generate-content` (and supporting `background="transparent"` plus official 1K–8K sizing on `openai-images`).
 - Top-level retry_on_failure (boolean, default false) and retry_count (integer 0-10, default 2)
   control retries after a transient generation failure. Every retry submits a fresh request; it never
   polls the failed request. Rate limits, concurrency limits, gateway 5xx, timeouts and network errors
@@ -117,6 +120,10 @@ If `FMAGE_CONFIG` was used, add one short note that it overrides the default.
   only to openai-images providers with a gpt-image-2.6 series model, on generation and edits; it is
   never sent to gpt-image-2.5 or earlier and never comes from a tool argument. false omits the field,
   so the API default (high) applies. The Desktop settings page offers it on its 生成 tab.
+- Top-level google_search is a global boolean switch: false (default) or true. When true, Fmage
+  enables Google Search grounding for Nano Banana series models on gemini-generate-content
+  (web + image search for Nano Banana 2, 2.1, and 3; web search for Nano Banana Pro) and never takes
+  it from tool arguments. The Desktop settings page offers it on its 生成 group.
 - Omit timeout to use runtime defaults. Explicit positive values are preserved and request-level
   values override provider values. Migration removes the former forced 600 value; it never adds
   a timeout. Explicit budgets cover download, submission, polling and delivery together.
