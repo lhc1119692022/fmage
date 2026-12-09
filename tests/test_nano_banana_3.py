@@ -267,8 +267,19 @@ class NanoBanana3McpIntegrationTests(unittest.TestCase):
 
     def test_8k_policy_visual_vs_explicit_and_semantic_cap(self) -> None:
         cfg = self.nb_config()
-        # Visual wording "8K超高分辨率" does not trigger 8K tier
+        # Visual wording "8K超高分辨率" alone does not trigger the 8K tier.
         visual = call_server(cfg, "tools/call", {
+            "name": "generate_image",
+            "arguments": {
+                "prompt": "一张具备8K超高分辨率画质的静物摄影",
+                "dry_run": True,
+            },
+        })
+        self.assertFalse(visual["result"].get("isError"), json.dumps(visual))
+        self.assertEqual(visual["result"]["structuredContent"]["requested_resolution"], "2K")
+
+        # An explicit 8K tier survives visual-quality wording in the expanded prompt.
+        visual_explicit = call_server(cfg, "tools/call", {
             "name": "generate_image",
             "arguments": {
                 "prompt": "一张具备8K超高分辨率画质的静物摄影",
@@ -277,8 +288,12 @@ class NanoBanana3McpIntegrationTests(unittest.TestCase):
                 "dry_run": True,
             },
         })
-        self.assertFalse(visual["result"].get("isError"), json.dumps(visual))
-        self.assertNotEqual(visual["result"]["structuredContent"]["requested_resolution"], "8K")
+        self.assertFalse(visual_explicit["result"].get("isError"), json.dumps(visual_explicit))
+        self.assertEqual(visual_explicit["result"]["structuredContent"]["requested_resolution"], "8K")
+        self.assertEqual(
+            visual_explicit["result"]["structuredContent"]["request"]["generation_config"]["imageConfig"]["imageSize"],
+            "8K",
+        )
 
         # Semantic "超高清" still caps at 4K, never 8K
         semantic = call_server(cfg, "tools/call", {

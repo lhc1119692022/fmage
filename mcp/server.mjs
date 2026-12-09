@@ -1638,6 +1638,32 @@ function promptUsesResolutionAsVisualQuality(prompt) {
   return tokenBeforeQualifier.test(text) || qualifierBeforeToken.test(text);
 }
 
+function promptResolutionTokens(prompt) {
+  const text = nonEmptyString(prompt);
+  const tiers = new Set();
+  const sizes = new Set();
+  if (!text) return { tiers, sizes };
+  for (const match of text.matchAll(new RegExp(RESOLUTION_TOKEN_PATTERN, "giu"))) {
+    const token = match[0].replace(/\s+/g, "").toLowerCase();
+    if (token.includes("x") || token.includes("×")) {
+      const [width, height] = token.split(/[x×]/);
+      sizes.add(`${Number(width)}x${Number(height)}`);
+    } else {
+      tiers.add(`${Number(token.slice(0, -1))}k`);
+    }
+  }
+  return { tiers, sizes };
+}
+
+function promptMentionsRequestedResolution(prompt, resolution, size) {
+  const { tiers, sizes } = promptResolutionTokens(prompt);
+  const tier = nonEmptyString(resolution)?.match(/^(\d+(?:\.\d+)?)\s*k$/i);
+  if (tier && tiers.has(`${Number(tier[1])}k`)) return true;
+  const dimensions = nonEmptyString(size)?.match(/^(\d{2,5})\s*[x×]\s*(\d{2,5})$/i);
+  if (dimensions && sizes.has(`${Number(dimensions[1])}x${Number(dimensions[2])}`)) return true;
+  return false;
+}
+
 function promptHasExplicitResolutionDeliveryRequest(prompt) {
   const text = nonEmptyString(prompt);
   if (!text) return false;
@@ -1680,7 +1706,7 @@ function inferResolutionFromPrompt(args = {}) {
   };
 }
 
-function visualResolutionPolicyWarning(args = {}) {
+function visualResolutionPolicyWarning(args = {}, { keepMatchingExplicitResolution = false } = {}) {
   if (args.resolution_user_requested !== true) return null;
   const resolution = nonEmptyString(args.resolution);
   const size = nonEmptyString(args.size);
@@ -1688,6 +1714,12 @@ function visualResolutionPolicyWarning(args = {}) {
   const prompt = nonEmptyString(args.prompt);
   if (!prompt || !promptUsesResolutionAsVisualQuality(prompt)) return null;
   if (promptHasExplicitResolutionDeliveryRequest(prompt)) return null;
+  if (
+    keepMatchingExplicitResolution &&
+    promptMentionsRequestedResolution(prompt, resolution, size)
+  ) {
+    return null;
+  }
 
   const ignored = [
     resolution ? `resolution="${resolution}"` : null,
@@ -1743,10 +1775,10 @@ function enforceOutputCompressionPolicy(args = {}) {
   return result;
 }
 
-function enforceResolutionPolicy(args = {}) {
+function enforceResolutionPolicy(args = {}, options = {}) {
   const requestedResolution = nonEmptyString(args.resolution);
   const requestedSize = nonEmptyString(args.size);
-  const visualWarning = visualResolutionPolicyWarning(args);
+  const visualWarning = visualResolutionPolicyWarning(args, options);
   if (visualWarning) {
     const result = { ...args };
     delete result.resolution;
@@ -1777,7 +1809,13 @@ function enforceDeliveryPolicy(args = {}, provider = null) {
     )));
   }
   return inferResolutionFromPrompt(
-    enforceResolutionPolicy(enforceOutputCompressionPolicy(enforceOutputFormatPolicy(enforceQualityPolicy(args)))),
+    enforceResolutionPolicy(
+      enforceOutputCompressionPolicy(enforceOutputFormatPolicy(enforceQualityPolicy(args))),
+      // Nano Banana exposes native resolution tiers. When an explicit tier is repeated in the
+      // expanded prompt as visual-quality wording ("8K超高分辨率"), keep the explicit tier
+      // instead of dropping it and letting quality inference choose another canvas.
+      { keepMatchingExplicitResolution: Boolean(provider && bananaModelCapability(provider)) },
+    ),
   );
 }
 
