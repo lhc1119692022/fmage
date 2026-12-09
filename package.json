@@ -1,6 +1,6 @@
 {
   "name": "dsh-fmage",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "description": "Fmage image generation, editing and provider settings for DeepSeek Harness Desktop.",
   "type": "module",
