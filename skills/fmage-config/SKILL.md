@@ -108,6 +108,7 @@ If `FMAGE_CONFIG` was used, add one short note that it overrides the default.
   nano-banana-3 and gemini-nano-banana-3. Always preserve the configured wire model ID.
   Pro supports 1K/2K/4K; 2 adds 512px; 2.1 supports 1K/2K/4K and minimal/medium/high thinking (default medium);
   3 supports 1K/2K/4K/8K, minimal/medium/high thinking (default medium), native `background` (`imageConfig.background`),
+  explicit PNG/JPEG output MIME type (`responseFormat.image.mimeType`, defaulting to lossless `IMAGE_PNG` on `/v1beta`),
   and binary PNG hard mask editing (`BASE_IMAGE` + `MASK`), requiring `/v1beta` and `generation_config_format="image-config"`
   on `gemini-generate-content` (and supporting `background="transparent"` plus official 1K–8K sizing on `openai-images`).
 - Top-level retry_on_failure (boolean, default false) and retry_count (integer 0-10, default 2)

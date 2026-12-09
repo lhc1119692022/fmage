@@ -52,6 +52,10 @@ HARD_MASK_PATCH_SIZE = 32
 HARD_MASK_MAX_PATCHES = 4096
 HARD_MASK_MAX_ASPECT_RATIO = 8.0
 HARD_MASK_MAX_BYTES = 50 * 1024 * 1024
+OUTPUT_FORMAT_MIME_ENUMS = {
+    "png": "IMAGE_PNG",
+    "jpeg": "IMAGE_JPEG",
+}
 
 
 def iso_now() -> str:
@@ -250,11 +254,37 @@ def resolve_shape(
     return aspect, resolution, f"{resolution}@{aspect}", notes
 
 
+def normalized_output_format(args: argparse.Namespace) -> str:
+    value = (getattr(args, "output_format", None) or "png").strip().lower()
+    if value == "jpg":
+        return "jpeg"
+    return value
+
+
+def validate_output_format(args: argparse.Namespace, capability: dict[str, Any]) -> str:
+    output_format = normalized_output_format(args)
+    if not capability.get("supports_output_mime_type"):
+        return output_format
+    supported = tuple(capability.get("output_formats") or ("png", "jpeg"))
+    if output_format not in supported or output_format not in OUTPUT_FORMAT_MIME_ENUMS:
+        raise ValueError(
+            f"Model '{args.model}' on Gemini generateContent supports only PNG and JPEG output formats; "
+            f"'--output-format {output_format}' is not supported."
+        )
+    if getattr(args, "background", None) == "transparent" and output_format == "jpeg":
+        raise ValueError(
+            "Nano Banana 3 transparent backgrounds require PNG output; "
+            "--output-format jpeg cannot be combined with --background transparent."
+        )
+    return output_format
+
+
 def validate_common(args: argparse.Namespace) -> None:
     if args.model not in SUPPORTED_MODELS:
         supported = ", ".join(sorted(SUPPORTED_MODELS))
         raise ValueError(f"Gemini generateContent accepts only these model IDs: {supported}.")
     capability = banana_models.resolve_model(TRANSPORT_NAME, args.model)
+    validate_output_format(args, capability)
     mask_path = mask_argument(args)
     flatten_path = flatten_markup_argument(args)
     if mask_path is not None and flatten_path is not None:
@@ -518,6 +548,7 @@ def build_payload(
             else:
                 parts.append(inline_image_part(reference, args.timeout))
 
+    output_format = validate_output_format(args, capability)
     if resolution == "8K":
         require_v1beta_image_config(args, "8K resolution")
 
@@ -536,6 +567,17 @@ def build_payload(
     }
     if getattr(args, "generation_config_format", "image-config") == "response-format":
         generation_config = {"responseFormat": {"image": generation_config["imageConfig"]}}
+    if capability.get("supports_output_mime_type"):
+        mime_enum = OUTPUT_FORMAT_MIME_ENUMS[output_format]
+        if is_explicit_v1_base_url(args.base_url) and mime_enum == "IMAGE_PNG":
+            if notes is not None:
+                notes.append("output_format_png_requires_v1beta_omitted")
+        else:
+            response_format = generation_config.setdefault("responseFormat", {})
+            image_response_format = response_format.setdefault("image", {})
+            image_response_format["mimeType"] = mime_enum
+            if notes is not None:
+                notes.append(f"output_mime_type_{output_format}")
     if args.thinking_level:
         thinking_level = banana_models.resolve_thinking_level(
             TRANSPORT_NAME,
@@ -678,6 +720,55 @@ def write_manifest(
     return path
 
 
+def _canonical_image_format(path: Path) -> str | None:
+    suffix = path.suffix.lower().lstrip(".")
+    if suffix in {"jpg", "jpeg"}:
+        return "jpeg"
+    if suffix in {"png", "webp"}:
+        return suffix
+    return None
+
+
+def output_format_warnings(
+    args: argparse.Namespace,
+    capability: dict[str, Any],
+    payload: dict[str, Any],
+    images: list[Path],
+) -> list[str]:
+    if not capability.get("supports_output_mime_type"):
+        return []
+    requested = (
+        "png"
+        if getattr(args, "background", None) == "transparent" and capability.get("supports_background")
+        else normalized_output_format(args)
+    )
+    sent_mime = (
+        payload.get("generationConfig", {})
+        .get("responseFormat", {})
+        .get("image", {})
+        .get("mimeType")
+    )
+    warnings: list[str] = []
+    for path in images:
+        actual = _canonical_image_format(path)
+        if not actual or actual == requested:
+            continue
+        if sent_mime:
+            warnings.append(
+                f"Requested {requested.upper()} output (responseFormat.image.mimeType={sent_mime}), "
+                f"but provider returned {path.name} ({actual.upper()}); saved original bytes without "
+                "local re-encoding. Note: Nano Banana 3 defaults opaque outputs to JPEG when a relay "
+                "strips or ignores generationConfig.responseFormat on generateContent."
+            )
+        elif is_explicit_v1_base_url(args.base_url) and requested == "png":
+            warnings.append(
+                f"Requested PNG output, but base_url uses /v1 where IMAGE_PNG is unavailable; "
+                f"provider returned {path.name} ({actual.upper()}) and original bytes were saved as-is. "
+                "Switch base_url to /v1beta (or omit the version suffix) to request lossless PNG."
+            )
+    return warnings
+
+
 @with_request_budget
 def run_request(args: argparse.Namespace, references: list[str]) -> dict[str, Any]:
     timing: dict[str, Any] = {"transport_started_at": iso_now()}
@@ -734,7 +825,10 @@ def run_request(args: argparse.Namespace, references: list[str]) -> dict[str, An
     )
     timing["download_completed_at"] = iso_now()
     image_metadata = collect_image_metadata(images)
-    warnings = output_size_warnings(args.size, image_metadata)
+    warnings = [
+        *output_size_warnings(args.size, image_metadata),
+        *output_format_warnings(args, capability, payload, images),
+    ]
     timing["manifest_write_started_at"] = iso_now()
     resolved_mask = str(mask_path.resolve()) if mask_path else None
     manifest = write_manifest(

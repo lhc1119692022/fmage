@@ -35,6 +35,8 @@ MODEL_CAPABILITIES: dict[str, dict[str, Any]] = {
         "resolution_sizing": capability.get("resolution_sizing", "edge"),
         "supports_background": bool(capability.get("supports_background", False)),
         "supports_hard_mask": bool(capability.get("supports_hard_mask", False)),
+        "supports_output_mime_type": bool(capability.get("supports_output_mime_type", False)),
+        "output_formats": tuple(capability.get("output_formats", ())),
         "google_search_types": tuple(capability.get("google_search_types", ())),
         "size_table": {
             tier: dict(ratios)

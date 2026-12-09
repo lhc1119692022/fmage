@@ -644,6 +644,9 @@ function shouldExposeWarnings(result, { verbose = false } = {}) {
   if (warnings.some((warning) => /requested\s+\d+x\d+|dimensions|size/i.test(warning))) {
     return true;
   }
+  if (warnings.some((warning) => /responseFormat\.image\.mimeType|IMAGE_PNG is unavailable/i.test(warning))) {
+    return true;
+  }
   if (warnings.some((warning) => /^Midjourney expected \d+ single images/u.test(warning))) return true;
 
   const images = Array.isArray(result?.images) ? result.images : [];
@@ -2301,6 +2304,17 @@ function enforceModelCapabilityPolicy(args = {}, provider) {
 
   const capability = bananaModelCapability(provider);
   const hasBananaContract = provider.transport === TRANSPORT_GEMINI_GENERATE_CONTENT;
+  if (hasBananaContract && capability?.supports_output_mime_type && outputFormat) {
+    const supportedFormats = Array.isArray(capability.output_formats) && capability.output_formats.length
+      ? capability.output_formats.map((value) => String(value).toLowerCase())
+      : ["png", "jpeg"];
+    if (!supportedFormats.includes(outputFormat)) {
+      throw new Error(
+        `Model "${provider.model}" on gemini-generate-content supports only ${supportedFormats.map((v) => v.toUpperCase()).join(" and ")} output formats; ` +
+          `output_format="${outputFormat}" is not supported.`,
+      );
+    }
+  }
   if (capability && args.background !== undefined && args.background !== null) {
     if (capability.supports_background) {
       if (args.background === "transparent" && outputFormat === "jpeg") {

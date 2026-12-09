@@ -35,6 +35,7 @@
       "resolution_sizing": "edge",
       "supports_background": false,
       "supports_hard_mask": false,
+      "supports_output_mime_type": false,
       "google_search_types": [
         "web",
         "image"
@@ -53,6 +54,7 @@
       "resolution_sizing": "edge",
       "supports_background": false,
       "supports_hard_mask": false,
+      "supports_output_mime_type": false,
       "google_search_types": [
         "web"
       ]
@@ -79,6 +81,7 @@
       "resolution_sizing": "edge",
       "supports_background": false,
       "supports_hard_mask": false,
+      "supports_output_mime_type": false,
       "google_search_types": [
         "web",
         "image"
@@ -107,6 +110,11 @@
       "resolution_sizing": "area",
       "supports_background": true,
       "supports_hard_mask": true,
+      "supports_output_mime_type": true,
+      "output_formats": [
+        "png",
+        "jpeg"
+      ],
       "google_search_types": [
         "web",
         "image"
