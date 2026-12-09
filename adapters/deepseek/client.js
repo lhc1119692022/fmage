@@ -142,7 +142,7 @@ window.__ModuleLoader__.load({
 /* Composer pill: sits in the conversation.input.right seat. */
 .fmg-pill{position:relative;display:inline-flex;align-items:center}
 /* Same ghost trigger as the host's composer model selector. */
-.fmg-pill-button{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 6px 0 9px;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:999px;background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font:inherit;font-size:13px;font-weight:400;line-height:20px;cursor:pointer;transition:background .15s}
+.fmg-pill-button{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 6px 0 9px;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-secondary,#4b5563);font:inherit;font-size:13px;font-weight:400;line-height:20px;cursor:pointer;transition:background .15s}
 .fmg-pill-button:hover:not(:disabled),.fmg-pill-button.is-open{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05))}
 .fmg-pill-button:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4c78ff);outline-offset:1px}
 .fmg-pill-button svg{flex:none}
@@ -167,91 +167,108 @@ window.__ModuleLoader__.load({
 .fmg-pill-check{display:grid;place-items:center;flex:0 0 16px;color:var(--dsw-alias-label-primary)}
 .fmg-pill-check svg{width:16px;height:16px}
 .fmg-pill-error{margin:4px;padding:6px 7px;border-radius:8px;background:rgba(239,68,68,.08);color:#ef4444;font-size:11px;line-height:16px;word-break:break-all}
-/* Sidebar annotation workbench, modelled on the Codex image viewer. */
-.fmg-ann{position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-layer-1);overflow:hidden;user-select:none;container-type:inline-size}
-.fmg-ann-stage{position:relative;flex:1 1 0;min-height:0;overflow:hidden;touch-action:none}
+/* Sidebar annotation & mask workbench: neutral pill UI, dot-grid stage, crisp circular slider.
+   DSH's global corner-shape.css applies corner-shape: superellipse(1.5) to all elements, which
+   deforms circles and pill radii into squircles unless paired with corner-shape: round. */
+.fmg-ann{position:relative;display:flex;flex-direction:column;height:100%;min-height:0;background:var(--dsw-alias-bg-layer-1,#f5f6f8);overflow:hidden;user-select:none;container-type:inline-size}
+.fmg-ann-stage{position:relative;flex:1 1 0;min-height:0;overflow:hidden;touch-action:none;background-color:var(--dsw-alias-bg-layer-1,#f5f6f8);background-image:radial-gradient(circle,var(--dsw-alias-border-l3,rgba(128,136,150,.28)) 1px,transparent 1px);background-size:16px 16px;background-position:8px 8px}
 .fmg-ann-frame{position:absolute;transform-origin:50% 50%;will-change:transform}
-.fmg-ann-frame img{display:block;width:100%;height:100%;user-select:none;-webkit-user-drag:none;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.14)}
+.fmg-ann-frame img{display:block;width:100%;height:100%;user-select:none;-webkit-user-drag:none;pointer-events:none;border-radius:4px;box-shadow:0 3px 14px rgba(0,0,0,.14),0 0 0 .5px rgba(0,0,0,.08)}
 .fmg-ann-svg{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
 .fmg-ann-layer{position:absolute;inset:0;pointer-events:none;z-index:4}
-.fmg-ann-bar{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:8;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:2px;min-height:40px;padding:5px;border-radius:12px;background:var(--dsw-alias-bg-layer-3,#fff);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08));box-shadow:0 6px 20px rgba(0,0,0,.12),0 1px 2px rgba(0,0,0,.06);white-space:nowrap;width:max-content;max-width:calc(100% - 16px);box-sizing:border-box}
-.fmg-ann-tb{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary,#1c2024);font:inherit;font-size:13px;line-height:1;cursor:pointer;flex:none}
-.fmg-ann-tb svg{flex:none;color:var(--dsw-alias-label-secondary,#60646c)}
-.fmg-ann-tb:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05))}
-.fmg-ann-tb:disabled{opacity:.4;cursor:default}
+.fmg-ann-bar{position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:8;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:3px;min-height:40px;padding:4px 5px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-3,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.09));box-shadow:0 6px 20px rgba(0,0,0,.09),0 1px 2px rgba(0,0,0,.04);white-space:nowrap;width:max-content;max-width:calc(100% - 16px);box-sizing:border-box}
+.fmg-ann-tb{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:30px;padding:0 11px;border:0;border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-primary,#1c2024);font:inherit;font-size:12.5px;font-weight:500;line-height:1;cursor:pointer;flex:none;transition:background .15s,color .15s}
+.fmg-ann-tb svg{flex:none;width:15px;height:15px;color:var(--dsw-alias-label-secondary,#646a73);transition:color .15s}
+.fmg-ann-tb:hover:not(:disabled):not([aria-disabled=true]){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.055))}
+.fmg-ann-tb:hover:not(:disabled):not([aria-disabled=true]) svg{color:var(--dsw-alias-label-primary,#1c2024)}
+.fmg-ann-tb:disabled,.fmg-ann-tb[aria-disabled=true]{opacity:.45;cursor:default}
+.fmg-ann-tb.is-active{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.075));color:var(--dsw-alias-label-primary,#1c2024)}
+.fmg-ann-tb.is-active svg{color:var(--dsw-alias-label-primary,#1c2024)}
+.fmg-ann-mode{padding:0 10px;gap:5px}
 .fmg-ann-mode span{transition:color .12s}
 .fmg-ann-mode .is-on{color:var(--dsw-alias-label-primary,#1c2024);font-weight:600}
-.fmg-ann-mode .is-off{color:var(--dsw-alias-label-tertiary,#8b8d98)}
-.fmg-ann-mode .is-slash{color:var(--dsw-alias-label-tertiary,#b9bbc6);margin:0 -3px}
-.fmg-ann-save{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border:0;border-radius:8px;background:#3e63dd;color:#fff;font:inherit;font-size:13px;font-weight:500;line-height:1;cursor:pointer;flex:none}
-.fmg-ann-save:hover:not(:disabled){background:#3358d4}
-.fmg-ann-save:disabled{opacity:.5;cursor:default}
-.fmg-ann-sep{width:1px;height:18px;margin:0 8px;background:var(--dsw-alias-border-l2,rgba(0,0,0,.1));flex:none}
-.fmg-ann-ib{display:inline-grid;place-items:center;width:28px;height:30px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary,#60646c);cursor:pointer;flex:none}
-.fmg-ann-ib:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05));color:var(--dsw-alias-label-primary,#1c2024)}
-.fmg-ann-ib[aria-pressed=true]{background:rgba(62,99,221,.12);color:#3e63dd}
+.fmg-ann-mode .is-off{color:var(--dsw-alias-label-tertiary,#8b8d98);font-weight:400}
+.fmg-ann-mode .is-slash{color:var(--dsw-alias-border-l3,#c5c9d2);margin:0 -2px}
+.fmg-ann-save{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:30px;padding:0 13px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-label-primary,#1c2024);color:var(--dsw-alias-bg-layer-3,#fff);font:inherit;font-size:12.5px;font-weight:500;line-height:1;cursor:pointer;flex:none;transition:opacity .15s}
+.fmg-ann-save svg{flex:none;width:14px;height:14px;color:currentColor}
+.fmg-ann-save:hover:not(:disabled){opacity:.86}
+.fmg-ann-save:disabled{opacity:.42;cursor:default}
+.fmg-ann-sep{width:1px;height:16px;margin:0 4px;background:var(--dsw-alias-border-l2,rgba(0,0,0,.1));flex:none}
+.fmg-ann-ib{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;corner-shape:round;background:transparent;color:var(--dsw-alias-label-secondary,#646a73);cursor:pointer;flex:none;transition:background .15s,color .15s}
+.fmg-ann-ib svg{width:15px;height:15px}
+.fmg-ann-ib:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.055));color:var(--dsw-alias-label-primary,#1c2024)}
+.fmg-ann-ib[aria-pressed=true]{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.09));color:var(--dsw-alias-label-primary,#1c2024)}
 .fmg-ann-ib:disabled{opacity:.3;cursor:default}
-.fmg-ann-dot{display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:8px;background:transparent;cursor:pointer}
-.fmg-ann-dot:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05))}
-.fmg-ann-dot i{display:block;width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
-/* Narrow sidebars: tighten spacing so every control stays on screen with its icon and label. */
-@container (max-width:420px){.fmg-ann-bar{gap:1px;padding:5px 4px}.fmg-ann-tb{gap:4px;padding:0 6px}.fmg-ann-save{gap:4px;padding:0 9px}.fmg-ann-sep{margin:0 5px}.fmg-ann-ib{width:24px}.fmg-ann-dot{width:26px}}
-@container (max-width:360px){.fmg-ann-tb,.fmg-ann-save,.fmg-ann-prompt{font-size:12px;padding:0 5px}.fmg-ann-tb svg,.fmg-ann-save svg{width:14px;height:14px}.fmg-ann-sep{margin:0 2px}.fmg-ann-ib{width:21px}.fmg-ann-ib svg{width:16px;height:16px}.fmg-ann-dot{width:22px}}
-.fmg-ann-palette{position:absolute;top:56px;left:50%;transform:translateX(-50%);display:grid;grid-template-columns:repeat(4,22px);gap:7px;padding:9px;border-radius:12px;background:var(--dsw-alias-bg-layer-3,#fff);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08));box-shadow:0 8px 24px rgba(0,0,0,.16);z-index:9}
-.fmg-ann-palette button{width:22px;height:22px;padding:0;border:0;border-radius:50%;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
-.fmg-ann-palette button[aria-pressed=true]{box-shadow:0 0 0 2px var(--dsw-alias-bg-layer-3,#fff),0 0 0 3.5px #3e63dd}
-.fmg-ann-prompt{display:inline-flex;align-items:center;gap:7px;padding:0 8px 0 6px;color:var(--dsw-alias-label-primary,#1c2024);font-size:13px}
-.fmg-ann-prompt svg{color:var(--dsw-alias-label-secondary,#60646c)}
-/* Codex stroke slider: a white pill on the left edge, thin rail, round knob. */
-.fmg-ann-slider{position:absolute;left:12px;top:50%;transform:translateY(-50%);z-index:7;width:34px;height:min(220px,62%);border-radius:17px;background:var(--dsw-alias-bg-layer-3,#fff);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08));box-shadow:0 4px 14px rgba(0,0,0,.12);cursor:pointer;touch-action:none;outline:none;box-sizing:border-box}
-.fmg-ann-slider:focus-visible{box-shadow:0 0 0 2px #3e63dd}
-.fmg-ann-track{position:absolute;left:50%;top:16px;bottom:16px;width:2px;margin-left:-1px;border-radius:1px;background:rgba(0,0,0,.14)}
-.fmg-ann-knob{position:absolute;left:50%;width:16px;height:16px;margin:0 0 -8px -8px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.2),0 1px 3px rgba(0,0,0,.22);cursor:grab}
+.fmg-ann-ib.is-done{background:var(--dsw-alias-label-primary,#1c2024);color:var(--dsw-alias-bg-layer-3,#fff)}
+.fmg-ann-ib.is-done:hover:not(:disabled){opacity:.86;background:var(--dsw-alias-label-primary,#1c2024);color:var(--dsw-alias-bg-layer-3,#fff)}
+.fmg-ann-ib.is-cancel{color:var(--dsw-alias-label-secondary,#646a73)}
+.fmg-ann-dot{display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;corner-shape:round;background:transparent;cursor:pointer;transition:background .15s}
+.fmg-ann-dot:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.055))}
+.fmg-ann-dot i{display:block;width:15px;height:15px;border-radius:50%;corner-shape:round;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
+/* Narrow sidebars: tighten pill padding while preserving round pill shape. */
+@container (max-width:440px){.fmg-ann-bar{gap:2px;padding:4px 5px}.fmg-ann-tb{gap:4px;padding:0 8px}.fmg-ann-mode{padding:0 7px}.fmg-ann-save{gap:4px;padding:0 10px}.fmg-ann-sep{margin:0 2px}.fmg-ann-ib{width:28px;height:28px}.fmg-ann-dot{width:28px;height:28px}}
+@container (max-width:360px){.fmg-ann-tb,.fmg-ann-save,.fmg-ann-prompt{font-size:12px;padding:0 7px}.fmg-ann-tb svg,.fmg-ann-save svg{width:13.5px;height:13.5px}.fmg-ann-sep{margin:0 1px}.fmg-ann-ib{width:25px;height:25px}.fmg-ann-ib svg{width:14px;height:14px}.fmg-ann-dot{width:25px;height:25px}}
+.fmg-ann-palette{position:absolute;top:58px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:7px 11px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-3,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.09));box-shadow:0 8px 24px rgba(0,0,0,.14);z-index:9}
+.fmg-ann-palette button{width:20px;height:20px;padding:0;border:0;border-radius:50%;corner-shape:round;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18);transition:transform .12s}
+.fmg-ann-palette button:hover{transform:scale(1.08)}
+.fmg-ann-palette button[aria-pressed=true]{box-shadow:0 0 0 2px var(--dsw-alias-bg-layer-3,#fff),0 0 0 3.5px var(--dsw-alias-label-primary,#1c2024)}
+.fmg-ann-prompt{display:inline-flex;align-items:center;gap:6px;padding:0 10px 0 8px;color:var(--dsw-alias-label-primary,#1c2024);font-size:12.5px}
+.fmg-ann-prompt svg{width:15px;height:15px;color:var(--dsw-alias-label-secondary,#646a73)}
+/* Stroke slider: minimal pill rail with a clean, crisp white circular knob. */
+.fmg-ann-slider{position:absolute;left:12px;top:50%;transform:translateY(-50%);z-index:7;width:32px;height:min(200px,56%);border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-3,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.09));box-shadow:0 4px 14px rgba(0,0,0,.09);cursor:pointer;touch-action:none;outline:none;box-sizing:border-box}
+.fmg-ann-slider:focus-visible{box-shadow:0 0 0 2px var(--dsw-alias-label-primary,#1c2024)}
+.fmg-ann-track{position:absolute;left:50%;top:16px;bottom:16px;width:2px;margin-left:-1px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-border-l2,rgba(0,0,0,.16))}
+.fmg-ann-knob{position:absolute;left:50%;width:16px;height:16px;transform:translate(-50%,-50%);border-radius:50%;corner-shape:round;background:#fff;border:0;box-shadow:0 0 0 1px rgba(0,0,0,.18),0 2px 5px rgba(0,0,0,.16);cursor:grab;box-sizing:border-box}
 .fmg-ann-slider.is-sliding,.fmg-ann-slider.is-sliding .fmg-ann-knob{cursor:grabbing}
-.fmg-ann-bubble{position:absolute;left:30px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:7px;height:26px;padding:0 9px;border-radius:8px;background:#1c2024;color:#fff;font-size:11.5px;white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums}
-.fmg-ann-bubble i{display:block;border-radius:50%;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.5)}
-.fmg-ann-pip{position:absolute;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.95),0 0 0 2px rgba(0,0,0,.4)}
-/* Comments: teardrop pin, Codex pill for a new one, card for editing. */
-.fmg-ann-pin{position:absolute;width:24px;height:24px;margin-top:-24px;display:grid;place-items:center;box-sizing:border-box;padding:0;border:2px solid #fff;border-radius:12px 12px 12px 2px;background:#3e63dd;color:#fff;font:inherit;font-size:11.5px;font-weight:700;line-height:1;box-shadow:0 2px 6px rgba(0,0,0,.3);cursor:pointer;pointer-events:auto}
+.fmg-ann-bubble{position:absolute;left:28px;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:7px;height:26px;padding:0 10px;border-radius:999px;corner-shape:round;background:#1c2024;color:#fff;font-size:11.5px;white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums;box-shadow:0 4px 12px rgba(0,0,0,.18)}
+.fmg-ann-bubble i{display:block;border-radius:50%;corner-shape:round;flex:none;box-shadow:0 0 0 1px rgba(255,255,255,.5)}
+.fmg-ann-pip{position:absolute;border-radius:50%;corner-shape:round;transform:translate(-50%,-50%);pointer-events:none;box-shadow:0 0 0 1.5px rgba(255,255,255,.95),0 0 0 2.5px rgba(0,0,0,.35)}
+/* Mask selection overlay: marching-ants dashed outline + translucent selection tint. */
+@keyframes fmg-marching-ants{to{stroke-dashoffset:-16}}
+.fmg-ann-mask-ants{animation:fmg-marching-ants .85s linear infinite}
+/* Comments: teardrop pin, pill for a new one, card for editing. */
+.fmg-ann-pin{position:absolute;width:24px;height:24px;margin-top:-24px;display:grid;place-items:center;box-sizing:border-box;padding:0;border:2px solid #fff;border-radius:12px 12px 12px 2px;corner-shape:round;background:#1c2024;color:#fff;font:inherit;font-size:11.5px;font-weight:700;line-height:1;box-shadow:0 2px 6px rgba(0,0,0,.28);cursor:pointer;pointer-events:auto}
 .fmg-ann-pin.is-flip{margin-left:-24px;border-radius:12px 12px 2px 12px}
-.fmg-ann-pin[aria-pressed=true]{background:#2f52c8}
-.fmg-ann-pill{position:absolute;display:flex;align-items:center;gap:6px;height:40px;padding:0 5px 0 15px;border-radius:20px;background:#fff;box-shadow:0 6px 22px rgba(0,0,0,.2),0 0 0 .5px rgba(0,0,0,.06);transform:translateY(-50%);box-sizing:border-box;pointer-events:auto}
+.fmg-ann-pin[aria-pressed=true]{background:#3e63dd}
+.fmg-ann-pill{position:absolute;display:flex;align-items:center;gap:6px;height:40px;padding:0 5px 0 15px;border-radius:999px;corner-shape:round;background:#fff;box-shadow:0 6px 22px rgba(0,0,0,.18),0 0 0 .5px rgba(0,0,0,.06);transform:translateY(-50%);box-sizing:border-box;pointer-events:auto}
 .fmg-ann-pill input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:none;background:transparent;color:#1c2024;font:inherit;font-size:13px}
 .fmg-ann-pill input::placeholder,.fmg-ann-card textarea::placeholder{color:#8b8d98}
-.fmg-ann-send{flex:none;display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;background:#1c2024;color:#fff;cursor:pointer}
-.fmg-ann-card{position:absolute;display:flex;flex-direction:column;gap:8px;padding:12px 12px 10px 15px;border-radius:18px;background:#fff;box-shadow:0 8px 28px rgba(0,0,0,.22),0 0 0 .5px rgba(0,0,0,.06);transform:translateY(-50%);box-sizing:border-box;pointer-events:auto}
+.fmg-ann-send{flex:none;display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;corner-shape:round;background:#1c2024;color:#fff;cursor:pointer}
+.fmg-ann-card{position:absolute;display:flex;flex-direction:column;gap:8px;padding:12px 12px 10px 15px;border-radius:18px;background:#fff;box-shadow:0 8px 28px rgba(0,0,0,.2),0 0 0 .5px rgba(0,0,0,.06);transform:translateY(-50%);box-sizing:border-box;pointer-events:auto}
 .fmg-ann-card textarea{display:block;width:100%;min-height:56px;max-height:160px;margin:0;padding:0;border:0;outline:none;resize:none;background:transparent;color:#1c2024;font:inherit;font-size:13px;line-height:20px;user-select:text}
 .fmg-ann-card-foot{display:flex;align-items:center;gap:6px}
 .fmg-ann-card-foot .fmg-ann-ib{width:28px;height:28px;margin:0 auto 0 -6px;color:#1c2024}
-.fmg-ann-ghost{height:28px;padding:0 13px;border:.5px solid rgba(0,0,0,.16);border-radius:14px;background:#fff;color:#1c2024;font:inherit;font-size:12.5px;cursor:pointer}
-.fmg-ann-confirm{height:28px;padding:0 13px;border:0;border-radius:14px;background:#1c2024;color:#fff;font:inherit;font-size:12.5px;cursor:pointer}
+.fmg-ann-ghost{height:28px;padding:0 13px;border:.5px solid rgba(0,0,0,.16);border-radius:999px;corner-shape:round;background:#fff;color:#1c2024;font:inherit;font-size:12.5px;cursor:pointer}
+.fmg-ann-confirm{height:28px;padding:0 13px;border:0;border-radius:999px;corner-shape:round;background:#1c2024;color:#fff;font:inherit;font-size:12.5px;cursor:pointer}
 /* Text: typed in place, then held by a selection box with corner handles. */
-.fmg-ann-textin{position:absolute;margin:0;padding:0;border:0;outline:1px dashed rgba(62,99,221,.95);outline-offset:3px;background:transparent;resize:none;overflow:hidden;white-space:pre;line-height:1.25;z-index:3;user-select:text;box-sizing:content-box;pointer-events:auto;caret-color:currentColor}
-.fmg-ann-sel{position:absolute;box-sizing:border-box;border:1.5px solid #3e63dd;border-radius:2px;cursor:move;pointer-events:auto}
-.fmg-ann-handle{position:absolute;width:22px;height:22px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:#fff;color:#1c2024;box-shadow:0 1px 4px rgba(0,0,0,.32);cursor:pointer}
-.fmg-ann-handle.is-rotate{left:-11px;top:-11px;background:#3e63dd;color:#fff;cursor:grab}
+.fmg-ann-textin{position:absolute;margin:0;padding:0;border:0;outline:1px dashed rgba(28,32,36,.85);outline-offset:3px;background:transparent;resize:none;overflow:hidden;white-space:pre;line-height:1.25;z-index:3;user-select:text;box-sizing:content-box;pointer-events:auto;caret-color:currentColor}
+.fmg-ann-sel{position:absolute;box-sizing:border-box;border:1.5px solid #1c2024;border-radius:4px;cursor:move;pointer-events:auto}
+.fmg-ann-handle{position:absolute;width:22px;height:22px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;corner-shape:round;background:#fff;color:#1c2024;box-shadow:0 1px 4px rgba(0,0,0,.32);cursor:pointer}
+.fmg-ann-handle.is-rotate{left:-11px;top:-11px;background:#1c2024;color:#fff;cursor:grab}
 .fmg-ann-handle.is-del{right:-11px;top:-11px;background:#e5484d;color:#fff}
 .fmg-ann-handle.is-size{right:-11px;bottom:-11px;cursor:nwse-resize}
 .fmg-ann-handle.is-move{left:-11px;bottom:-11px;cursor:move}
-.fmg-ann-zoom{position:absolute;right:12px;bottom:12px;z-index:7;display:flex;align-items:center;height:32px;padding:0 3px;border-radius:10px;background:var(--dsw-alias-bg-layer-3,#fff);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08));box-shadow:0 4px 14px rgba(0,0,0,.1);box-sizing:border-box}
-.fmg-ann-zoom .fmg-ann-ib{width:26px;height:26px;border-radius:7px}
-.fmg-ann-zoom-val{min-width:46px;height:26px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-primary,#1c2024);font:inherit;font-size:12px;cursor:pointer;font-variant-numeric:tabular-nums}
-.fmg-ann-zoom-val:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05))}
-.fmg-ann-toast{position:absolute;left:50%;bottom:54px;transform:translateX(-50%);z-index:9;max-width:calc(100% - 32px);padding:7px 12px;border-radius:9px;background:#1c2024;color:#fff;font-size:12px;line-height:17px;box-shadow:0 6px 18px rgba(0,0,0,.2);pointer-events:none;box-sizing:border-box}
+.fmg-ann-zoom{position:absolute;right:12px;bottom:12px;z-index:7;display:flex;align-items:center;gap:2px;height:34px;padding:0 4px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-3,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.09));box-shadow:0 4px 14px rgba(0,0,0,.08);box-sizing:border-box}
+.fmg-ann-zoom .fmg-ann-ib{width:26px;height:26px;border-radius:50%;corner-shape:round}
+.fmg-ann-zoom-val{min-width:44px;height:26px;padding:0 4px;border:0;border-radius:999px;corner-shape:round;background:transparent;color:var(--dsw-alias-label-primary,#1c2024);font:inherit;font-size:12px;font-weight:500;cursor:pointer;font-variant-numeric:tabular-nums}
+.fmg-ann-zoom-val:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.055))}
+.fmg-ann-toast{position:absolute;left:50%;bottom:56px;transform:translateX(-50%);z-index:9;max-width:calc(100% - 32px);padding:7px 14px;border-radius:999px;corner-shape:round;background:#1c2024;color:#fff;font-size:12px;line-height:17px;box-shadow:0 6px 18px rgba(0,0,0,.18);pointer-events:none;box-sizing:border-box}
 .fmg-ann-toast.is-error{background:#e5484d}
-.fmg-ann-status{position:absolute;left:12px;bottom:12px;z-index:7;display:flex;align-items:center;gap:6px;max-width:calc(100% - 150px);height:32px;padding:0 4px 0 10px;border-radius:10px;background:var(--dsw-alias-bg-layer-3,#fff);border:.5px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08));box-shadow:0 4px 14px rgba(0,0,0,.1);box-sizing:border-box;font-size:12px;color:var(--dsw-alias-label-secondary,#60646c)}
-.fmg-ann-status-dot{flex:none;width:7px;height:7px;border-radius:50%;background:#12a594}
+.fmg-ann-status{position:absolute;left:12px;bottom:12px;z-index:7;display:flex;align-items:center;gap:6px;max-width:calc(100% - 148px);height:34px;padding:0 6px 0 12px;border-radius:999px;corner-shape:round;background:var(--dsw-alias-bg-layer-3,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.09));box-shadow:0 4px 14px rgba(0,0,0,.08);box-sizing:border-box;font-size:12px;color:var(--dsw-alias-label-secondary,#646a73)}
+.fmg-ann-status-dot{flex:none;width:6px;height:6px;border-radius:50%;corner-shape:round;background:#12a594}
 .fmg-ann-status.is-stale .fmg-ann-status-dot{background:#f5a524}
+.fmg-ann-status.is-idle .fmg-ann-status-dot{background:var(--dsw-alias-border-l3,#9ca3af)}
+.fmg-ann-status.is-mask .fmg-ann-status-dot{background:#1c2024}
 .fmg-ann-status-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fmg-ann-status button{flex:none;height:24px;padding:0 8px;border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-brand-primary,#4c78ff);font:inherit;font-size:12px;cursor:pointer}
-.fmg-ann-status button:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.05))}
+.fmg-ann-status button{flex:none;height:24px;padding:0 10px;border:0;border-radius:999px;corner-shape:round;background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.06));color:var(--dsw-alias-label-primary,#1c2024);font:inherit;font-size:11.5px;font-weight:500;cursor:pointer;transition:background .15s}
+.fmg-ann-status button:hover:not(:disabled){background:var(--dsw-alias-border-l2,rgba(0,0,0,.12))}
 .fmg-ann-status button:disabled{opacity:.4;cursor:default}
-.fmg-ann-recent{margin:0;max-width:100%;color:var(--dsw-alias-label-secondary,#60646c)}
+.fmg-ann-recent{margin:0;max-width:100%;color:var(--dsw-alias-label-secondary,#646a73)}
 .fmg-ann-empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px 14px;text-align:center;color:var(--dsw-alias-label-tertiary);font-size:12.5px}
-.fmg-ann-thumbs{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;max-width:100%}
-.fmg-ann-thumbs button{padding:0;border:0;background:transparent;cursor:pointer;line-height:0;border-radius:6px;overflow:hidden}
-.fmg-ann-thumbs img{width:56px;height:56px;object-fit:cover;border-radius:6px;display:block}
-.fmg-ann-drop{position:absolute;inset:8px;display:flex;align-items:center;justify-content:center;border:1.5px dashed #3e63dd;border-radius:12px;background:rgba(62,99,221,.06);color:#3e63dd;font-size:13px;z-index:10;pointer-events:none}
+.fmg-ann-thumbs{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;max-width:100%}
+.fmg-ann-thumbs button{padding:0;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.1));background:var(--dsw-alias-bg-layer-3,#fff);cursor:pointer;line-height:0;border-radius:10px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.fmg-ann-thumbs img{width:56px;height:56px;object-fit:cover;border-radius:9px;display:block}
+.fmg-ann-drop{position:absolute;inset:10px;display:flex;align-items:center;justify-content:center;border:1.5px dashed var(--dsw-alias-label-secondary,#646a73);border-radius:16px;background:rgba(0,0,0,.04);color:var(--dsw-alias-label-primary,#1c2024);font-size:13px;z-index:10;pointer-events:none}
 `;
     const zh = {
       releaseCheck: '检查更新', releaseChecking: '检查中…',
@@ -316,10 +333,21 @@ window.__ModuleLoader__.load({
       annRecentExpired: '上一次标注已失效，没有被使用',
       annModeMarkup: '分层', annModeMask: '硬蒙版', annModeFlatten: '合成',
       annModeMarkupHint: '把透明标注层作为 markup 单独发送；原图不变，标记由模型抹除。',
-      annModeMaskHint: '把涂抹与框选区域导出为黑白二值硬蒙版（白改黑保）单独发送给 Nano Banana 3；原图不变，未涂抹区域严格保留。',
+      annModeMaskHint: '仅 Nano Banana 3（gemini-generate-content）支持独立硬蒙版选区（半透明高亮区域可编辑，其余区域锁定保留）。',
       annModeFlattenHint: '保存时用合成图替换输入框里的原图，发送前可恢复；标记可能残留在结果里。',
-      annModeUnsupported: '当前模型不是 GPT Image 2.5/2.6 或 Nano Banana 3（gemini-generate-content），只能用合成。',
+      annModeUnsupported: '当前模型不支持独立分层标注，仅可使用合成标注。',
       annModeSeedream: 'Seedream 仅使用合成标记，支持画笔、方框和文字；不发送独立 markup，也不改写提示词。',
+      annMaskEntry: '蒙版',
+      annMaskUnsupported: '蒙版仅支持 Nano Banana 3（gemini-generate-content）；当前模型不可用。',
+      annMaskToolBrush: '涂抹选区', annMaskToolLasso: '套索选区', annMaskToolRect: '矩形选区', annMaskToolEllipse: '椭圆选区',
+      annMaskToolEraser: '擦除选区',
+      annIdleStatus: '当前：{mode} · {model}',
+      annIdleStatusNoModel: '当前：{mode}',
+      annIdleMaskReady: '支持硬蒙版 · {model}',
+      annIdleHint: '完成后点「保存」，下一次改图请求会自动带上',
+      annUnsavedDraft: '未保存（{mode}）· 点「保存」后生效',
+      annUnsavedDraftHint: '目前仅在画布预览；点击顶部「保存」后，下一次改图请求才会带上',
+      annDiscard: '关闭并放弃本次改动',
       annComment: '评论', annCommentPlaceholder: '添加评论…',
       annToolSelect: '选择', annDone: '完成', annSend: '发送', annRotate: '旋转', annMove: '移动', annDeleteText: '删除文字',
       annZoomIn: '放大', annZoomOut: '缩小', annZoomFit: '适应窗口', annNothing: '还没有标注或评论。',
@@ -409,10 +437,21 @@ window.__ModuleLoader__.load({
       annMaskEmpty: 'The hard mask has no editable area yet; paint or box the region to edit first.',
       annModeMarkup: 'Layer', annModeMask: 'Mask', annModeFlatten: 'Flatten',
       annModeMarkupHint: 'Send the transparent layer as markup; the target image stays untouched and the model removes the marks.',
-      annModeMaskHint: 'Export painted strokes and filled boxes/ellipses as a binary hard mask (white editable, black preserved) for Nano Banana 3; the target image stays untouched.',
+      annModeMaskHint: 'Hard mask selection for Nano Banana 3 (gemini-generate-content): highlighted area is editable, everything else stays locked.',
       annModeFlattenHint: 'Saving swaps the composer image for a copy with the marks burned in; you can undo it before sending. The marks may survive into the result.',
-      annModeUnsupported: 'This model is not GPT Image 2.5/2.6 or Nano Banana 3 (gemini-generate-content), so only flatten is available.',
+      annModeUnsupported: 'This model does not support independent markup layers; only flatten is available.',
       annModeSeedream: 'Seedream uses flattened pen, box, and text marks only; no independent markup or prompt rewriting.',
+      annMaskEntry: 'Mask',
+      annMaskUnsupported: 'Hard mask is available only on Nano Banana 3 (gemini-generate-content).',
+      annMaskToolBrush: 'Mask brush', annMaskToolLasso: 'Lasso selection', annMaskToolRect: 'Rectangle selection', annMaskToolEllipse: 'Ellipse selection',
+      annMaskToolEraser: 'Erase mask',
+      annIdleStatus: 'Mode: {mode} · {model}',
+      annIdleStatusNoModel: 'Mode: {mode}',
+      annIdleMaskReady: 'Hard mask ready · {model}',
+      annIdleHint: 'Click Save when done; the next edit request attaches it automatically',
+      annUnsavedDraft: 'Unsaved ({mode}) · click Save to apply',
+      annUnsavedDraftHint: 'Preview only; click Save in the top bar so the next edit request uses it',
+      annDiscard: 'Close and discard changes',
       annComment: 'Comment', annCommentPlaceholder: 'Add a comment…',
       annToolSelect: 'Select', annDone: 'Done', annSend: 'Send', annRotate: 'Rotate', annMove: 'Move', annDeleteText: 'Delete text',
       annZoomIn: 'Zoom in', annZoomOut: 'Zoom out', annZoomFit: 'Fit to view', annNothing: 'Nothing to save yet.',
@@ -1187,6 +1226,7 @@ window.__ModuleLoader__.load({
           if (force) setView(base);
           const next = await request(ROUTE, { method: 'PUT', body: JSON.stringify({ revision: base.revision, changes }) });
           setView(next); setDraft(toDraft(next)); setDirty(false);
+          notifyConfigChanged(next);
           setNotice(pruned.length ? `${t('saved')} ${t('modelsPrunedOnSave', { models: pruned.join(', ') })}` : t('saved'));
         } catch (e) {
           setError(e.message);
@@ -1475,6 +1515,13 @@ window.__ModuleLoader__.load({
     const annRecent = [];
     const annListeners = new Set();
     const annNotify = () => { annListeners.forEach(listener => listener()); };
+    // Live config broadcast across settings, provider pill, and sidebar workbench so
+    // switching provider/model in the composer pill immediately updates the workbench
+    // mode (e.g. showing 硬蒙版 for Nano Banana 3 without waiting for a window focus).
+    const configListeners = new Set();
+    const notifyConfigChanged = next => {
+      configListeners.forEach(listener => { try { listener(next); } catch { /* ignore */ } });
+    };
     let annText = key => key;
     // The user's last 分层/合成 choice, kept across panels and restarts.
     // Flatten until the user picks 分层; a model without the markup channel
@@ -1812,8 +1859,11 @@ window.__ModuleLoader__.load({
     }
 
     function writeAnnotation(url, value) {
-      if (value.shapes.length || value.comments.length) annDrafts.set(url, value);
-      else annDrafts.delete(url);
+      if ((value.shapes && value.shapes.length) || (value.maskShapes && value.maskShapes.length) || (value.comments && value.comments.length)) {
+        annDrafts.set(url, value);
+      } else {
+        annDrafts.delete(url);
+      }
     }
 
     /** Forget drafts whose attachment is no longer in the composer. */
@@ -1874,11 +1924,10 @@ window.__ModuleLoader__.load({
 
     const polyPoints = points => (points || []).map(point => `${point.x},${point.y}`).join(' ');
 
-    function renderShape(shape, maskMode = false) {
+    function renderShape(shape) {
       const stroke = {
         stroke: shape.color, strokeWidth: shape.width, fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round',
       };
-      const maskFill = maskMode ? { fill: shape.color, fillOpacity: 0.35 } : {};
       if (shape.type === 'arrow') {
         return h('g', { key: shape.id },
           h('line', { ...stroke, x1: shape.x1, y1: shape.y1, x2: shape.x2, y2: shape.y2 }),
@@ -1887,11 +1936,11 @@ window.__ModuleLoader__.load({
             points: arrowHead({ x: shape.x1, y: shape.y1 }, { x: shape.x2, y: shape.y2 }, shape.width * 3.2),
           }));
       }
-      if (shape.type === 'rect') return h('rect', { key: shape.id, ...stroke, ...maskFill, ...boxOf(shape) });
+      if (shape.type === 'rect') return h('rect', { key: shape.id, ...stroke, ...boxOf(shape) });
       if (shape.type === 'ellipse') {
         const box = boxOf(shape);
         return h('ellipse', {
-          key: shape.id, ...stroke, ...maskFill,
+          key: shape.id, ...stroke,
           cx: box.x + box.width / 2, cy: box.y + box.height / 2, rx: box.width / 2, ry: box.height / 2,
         });
       }
@@ -1910,7 +1959,55 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    function drawShape(ctx, shape, { fillAreas = false } = {}) {
+    /** Render a mask selection shape onto the translucent mask overlay or outline layer. */
+    function renderMaskShape(shape, kind, outlineWidth) {
+      const fillOnly = kind === 'fill';
+      const fillColor = '#ff4d6d';
+      if (shape.type === 'mask-brush') {
+        const pts = polyPoints(shape.points && shape.points.length === 1
+          ? [shape.points[0], { x: shape.points[0].x + 0.01, y: shape.points[0].y }]
+          : shape.points);
+        if (!fillOnly) return null;
+        return h('polyline', {
+          key: shape.id, points: pts, fill: 'none', stroke: fillColor,
+          strokeWidth: shape.width, strokeLinecap: 'round', strokeLinejoin: 'round',
+        });
+      }
+      if (shape.type === 'mask-lasso') {
+        const pts = polyPoints(shape.points);
+        if (fillOnly) return h('polygon', { key: shape.id, points: pts, fill: fillColor, stroke: 'none' });
+        return h('g', { key: `${shape.id}-outline` },
+          h('polygon', { points: pts, fill: 'none', stroke: 'rgba(0,0,0,.65)', strokeWidth: outlineWidth, strokeLinejoin: 'round' }),
+          h('polygon', {
+            className: 'fmg-ann-mask-ants', points: pts, fill: 'none', stroke: '#fff',
+            strokeWidth: outlineWidth, strokeDasharray: `${outlineWidth * 4} ${outlineWidth * 4}`, strokeLinejoin: 'round',
+          }));
+      }
+      if (shape.type === 'mask-rect') {
+        const box = boxOf(shape);
+        if (fillOnly) return h('rect', { key: shape.id, ...box, fill: fillColor, stroke: 'none' });
+        return h('g', { key: `${shape.id}-outline` },
+          h('rect', { ...box, fill: 'none', stroke: 'rgba(0,0,0,.65)', strokeWidth: outlineWidth }),
+          h('rect', {
+            className: 'fmg-ann-mask-ants', ...box, fill: 'none', stroke: '#fff',
+            strokeWidth: outlineWidth, strokeDasharray: `${outlineWidth * 4} ${outlineWidth * 4}`,
+          }));
+      }
+      if (shape.type === 'mask-ellipse') {
+        const box = boxOf(shape);
+        const geom = { cx: box.x + box.width / 2, cy: box.y + box.height / 2, rx: box.width / 2, ry: box.height / 2 };
+        if (fillOnly) return h('ellipse', { key: shape.id, ...geom, fill: fillColor, stroke: 'none' });
+        return h('g', { key: `${shape.id}-outline` },
+          h('ellipse', { ...geom, fill: 'none', stroke: 'rgba(0,0,0,.65)', strokeWidth: outlineWidth }),
+          h('ellipse', {
+            className: 'fmg-ann-mask-ants', ...geom, fill: 'none', stroke: '#fff',
+            strokeWidth: outlineWidth, strokeDasharray: `${outlineWidth * 4} ${outlineWidth * 4}`,
+          }));
+      }
+      return null;
+    }
+
+    function drawShape(ctx, shape) {
       ctx.save();
       ctx.strokeStyle = shape.color;
       ctx.fillStyle = shape.color;
@@ -1937,7 +2034,6 @@ window.__ModuleLoader__.load({
         ctx.beginPath();
         if (shape.type === 'rect') ctx.rect(box.x, box.y, box.width, box.height);
         else ctx.ellipse(box.x + box.width / 2, box.y + box.height / 2, box.width / 2, box.height / 2, 0, 0, Math.PI * 2);
-        if (fillAreas) ctx.fill();
         ctx.stroke();
       } else if (shape.type === 'pen') {
         ctx.beginPath();
@@ -1964,10 +2060,65 @@ window.__ModuleLoader__.load({
       ctx.restore();
     }
 
-    /** Paint the shapes in order; an eraser stroke removes only what was drawn before it. */
-    function drawShapes(ctx, shapes, options = {}) {
+    function drawMaskShape(ctx, shape) {
+      ctx.save();
+      if (shape.type === 'mask-erase') {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = shape.width;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        (shape.points || []).forEach((point, index) => {
+          if (index === 0) ctx.moveTo(point.x, point.y);
+          else ctx.lineTo(point.x, point.y);
+        });
+        if ((shape.points || []).length === 1) ctx.lineTo(shape.points[0].x + 0.01, shape.points[0].y);
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+      ctx.strokeStyle = '#fff';
+      ctx.fillStyle = '#fff';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (shape.type === 'mask-brush') {
+        ctx.lineWidth = shape.width;
+        ctx.beginPath();
+        const points = shape.points || [];
+        points.forEach((point, index) => {
+          if (index === 0) ctx.moveTo(point.x, point.y);
+          else ctx.lineTo(point.x, point.y);
+        });
+        if (points.length === 1) ctx.lineTo(points[0].x + 0.01, points[0].y);
+        ctx.stroke();
+      } else if (shape.type === 'mask-lasso') {
+        const points = shape.points || [];
+        if (points.length >= 3) {
+          ctx.beginPath();
+          points.forEach((point, index) => {
+            if (index === 0) ctx.moveTo(point.x, point.y);
+            else ctx.lineTo(point.x, point.y);
+          });
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (shape.type === 'mask-rect') {
+        const box = boxOf(shape);
+        ctx.fillRect(box.x, box.y, box.width, box.height);
+      } else if (shape.type === 'mask-ellipse') {
+        const box = boxOf(shape);
+        ctx.beginPath();
+        ctx.ellipse(box.x + box.width / 2, box.y + box.height / 2, box.width / 2, box.height / 2, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    /** Paint annotation shapes in order; an eraser stroke removes only what was drawn before it. */
+    function drawShapes(ctx, shapes) {
       shapes.forEach(shape => {
-        if (shape.type !== 'erase') { drawShape(ctx, shape, options); return; }
+        if (shape.type !== 'erase') { drawShape(ctx, shape); return; }
         ctx.save();
         ctx.globalCompositeOperation = 'destination-out';
         ctx.strokeStyle = '#000';
@@ -1985,13 +2136,13 @@ window.__ModuleLoader__.load({
       });
     }
 
-    /** Export shapes as a strict monochrome PNG hard mask (white = edit, black = keep). */
-    function buildBinaryMaskCanvas(width, height, shapes) {
+    /** Export dedicated mask shapes as a strict monochrome PNG hard mask (white = edit, black = keep). */
+    function buildBinaryMaskCanvas(width, height, maskShapes) {
       const alphaCanvas = document.createElement('canvas');
       alphaCanvas.width = width;
       alphaCanvas.height = height;
       const alphaCtx = alphaCanvas.getContext('2d', { willReadFrequently: true });
-      drawShapes(alphaCtx, shapes, { fillAreas: true });
+      (maskShapes || []).forEach(shape => drawMaskShape(alphaCtx, shape));
       const src = alphaCtx.getImageData(0, 0, width, height).data;
 
       const maskCanvas = document.createElement('canvas');
@@ -2015,11 +2166,11 @@ window.__ModuleLoader__.load({
     }
 
     // Glyphs are Lucide icons (ISC licence, lucide.dev) on their 24px grid with
-    // the 2px round stroke they are drawn for, so the set reads as one family.
+    // a refined 1.75px round stroke so icons read cleanly beside 12.5px pill labels.
     function annGlyph(paths, size, weight) {
       return h('svg', {
-        width: size || 16, height: size || 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-        strokeWidth: weight || 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+        width: size || 15, height: size || 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: weight || 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
       }, (Array.isArray(paths) ? paths : [paths]).map((d, index) => h('path', { key: index, d })));
     }
 
@@ -2030,6 +2181,16 @@ window.__ModuleLoader__.load({
       comment: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z', 'M12 7v6', 'M9 10h6'],
       // layers
       layers: ['M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z', 'M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12', 'M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17'],
+      // lasso / marquee selection
+      mask: ['M4 7V5a1 1 0 0 1 1-1h2', 'M17 4h2a1 1 0 0 1 1 1v2', 'M20 17v2a1 1 0 0 1-1 1h-2', 'M7 20H5a1 1 0 0 1-1-1v-2', 'M9 4h6', 'M9 20h6', 'M4 9v6', 'M20 9v6', 'M9 9h6v6H9z'],
+      // paintbrush (mask brush)
+      brush: ['m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08', 'M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z'],
+      // lasso
+      lasso: ['M7 22a5 5 0 0 1-2-4', 'M3.3 14A6.8 6.8 0 0 1 2 10c0-4.4 4.5-8 10-8s10 3.6 10 8-4.5 8-10 8a12 12 0 0 1-5-1', 'M5 18a2 2 0 1 0 0-4 2 2 0 0 0 0 4z'],
+      // dashed rect (mask rect)
+      maskRect: ['M5 3a2 2 0 0 0-2 2', 'M19 3a2 2 0 0 1 2 2', 'M21 19a2 2 0 0 1-2 2', 'M5 21a2 2 0 0 1-2-2', 'M9 3h1', 'M9 21h1', 'M14 3h1', 'M14 21h1', 'M3 9v1', 'M21 9v1', 'M3 14v1', 'M21 14v1'],
+      // dashed ellipse (mask ellipse)
+      maskEllipse: ['M10.1 2.18a9.93 9.93 0 0 1 3.8 0', 'M17.6 3.71a9.95 9.95 0 0 1 2.69 2.7', 'M21.82 10.1a9.93 9.93 0 0 1 0 3.8', 'M20.29 17.6a9.95 9.95 0 0 1-2.7 2.69', 'M13.9 21.82a9.94 9.94 0 0 1-3.8 0', 'M6.4 20.29a9.95 9.95 0 0 1-2.69-2.7', 'M2.18 13.9a9.93 9.93 0 0 1 0-3.8', 'M3.71 6.4a9.95 9.95 0 0 1 2.7-2.69'],
       // check
       save: ['M20 6 9 17l-5-5'],
       // mouse-pointer-2
@@ -2071,23 +2232,30 @@ window.__ModuleLoader__.load({
       ['select', 'annToolSelect'], ['pen', 'annToolPen'], ['arrow', 'annToolArrow'],
       ['rect', 'annToolRect'], ['ellipse', 'annToolEllipse'], ['text', 'annToolText'],
     ];
+    const ANN_MASK_TOOLS = [
+      ['mask-brush', 'annMaskToolBrush', 'brush'],
+      ['mask-lasso', 'annMaskToolLasso', 'lasso'],
+      ['mask-rect', 'annMaskToolRect', 'maskRect'],
+      ['mask-ellipse', 'annMaskToolEllipse', 'maskEllipse'],
+    ];
     // Tools whose size is the stroke slider; only these show it.
     const ANN_STROKE_TOOLS = ['pen', 'arrow', 'rect', 'ellipse', 'eraser'];
+    const ANN_MASK_STROKE_TOOLS = ['mask-brush', 'mask-erase'];
     // Tools that show the brush circle instead of a cursor.
     const ANN_PIP_TOOLS = ['pen', 'arrow', 'eraser'];
+    const ANN_MASK_PIP_TOOLS = ['mask-brush', 'mask-erase'];
     const ANN_STROKE_MIN = 2;
     const ANN_STROKE_MAX = 40;
+    const ANN_MASK_STROKE_MIN = 8;
+    const ANN_MASK_STROKE_MAX = 96;
     const ANN_ZOOM_MIN = 0.25;
     const ANN_ZOOM_MAX = 8;
-    const ANN_PAD = { top: 62, right: 16, bottom: 16, left: 16 };
+    const ANN_PAD = { top: 64, right: 20, bottom: 56, left: 20 };
     const annId = () => `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
-    // Codex-style workbench. The bar's first level is 标注 / 添加评论 / 分层·合成
-    // / 保存; drawing tools sit behind 标注 and return with ✓. The image is laid
-    // out in JS (fit × zoom, plus pan) so every overlay (pins, cards, text
-    // editor, handles, brush circle) is positioned in screen pixels and keeps
-    // its size at any zoom. `initialSource`/`initialMenu` exist for the render
-    // test; the slot never passes them.
+    // Codex-style workbench. Top-level bar separates 标注 / 蒙版 (NB3) / 添加评论 / 分层·合成 / 保存;
+    // drawing and mask submenus each have their own focused tools plus Cancel (×) and Done (✓).
+    // `initialSource`/`initialMenu` exist for the render test; the slot never passes them.
     function AnnotationPanel({ inputActions, useInput, initialSource, initialMenu }) {
       const t = annText;
       // Draft attachment ids in order; the swap needs them to put the marked
@@ -2098,20 +2266,30 @@ window.__ModuleLoader__.load({
       const swapping = useRef(false);
       const [source, setSource] = useState(initialSource || null);
       const [shapes, setShapes] = useState([]);
+      const [maskShapes, setMaskShapes] = useState([]);
       const [comments, setComments] = useState([]);
       const [past, setPast] = useState([]);
       const [future, setFuture] = useState([]);
-      const [menu, setMenu] = useState(initialMenu === 'draw' || initialMenu === 'comment' ? initialMenu : 'main');
+      const [menu, setMenu] = useState(
+        initialMenu === 'draw' || initialMenu === 'mask' || initialMenu === 'comment' ? initialMenu : 'main',
+      );
       const [tool, setTool] = useState('pen');
+      const [maskTool, setMaskTool] = useState('mask-brush');
       const [color, setColor] = useState(ANN_COLORS[0]);
       const [palette, setPalette] = useState(false);
       const [stroke, setStroke] = useState(6);
+      const [maskStroke, setMaskStroke] = useState(28);
       const [sliding, setSliding] = useState(false);
       const [preferredMode, setPreferredMode] = useState(storedAnnMode);
       const [layerChannel, setLayerChannel] = useState(null);
+      const [maskCapable, setMaskCapable] = useState(false);
+      const [activeModelName, setActiveModelName] = useState('');
       const [seedream, setSeedream] = useState(false);
-      const capable = Boolean(layerChannel);
-      const mode = layerChannel && preferredMode !== 'flatten' ? layerChannel : 'flatten';
+      // Annotation mode (for 标注): markup when GPT Image 2.5/2.6, else flatten.
+      const capable = layerChannel === 'markup';
+      const hasMask = maskShapes.some(shape => shape.type !== 'mask-erase');
+      const annotationMode = capable && preferredMode === 'markup' ? 'markup' : 'flatten';
+      const mode = maskCapable && (menu === 'mask' || hasMask) ? 'mask' : annotationMode;
       const [busy, setBusy] = useState(false);
       const [toast, setToast] = useState(null);
       const [view, setView] = useState({ zoom: 1, x: 0, y: 0 });
@@ -2135,6 +2313,7 @@ window.__ModuleLoader__.load({
       const wheelRef = useRef(null);
       const textLive = useRef(null);
       const commentLive = useRef(null);
+      const subSnapshotRef = useRef(null);
       textLive.current = textEdit;
       commentLive.current = editing;
 
@@ -2182,28 +2361,46 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         let alive = true;
+        const applyConfig = config => {
+          if (!alive || !config) return;
+          const providers = Array.isArray(config.providers) ? config.providers : [];
+          const active = providers.find(item => item.name === config.default_provider && item.enabled)
+            || providers.find(item => item.enabled) || null;
+          const activeModels = active ? providerModelsOf(active).filter(m => m.enabled !== false) : [];
+          const activeModel = activeModels.find(m => m.model === (config.default_model || config.default_provider_model))
+            || activeModels[0]
+            || (active ? { transport: active.transport, model: active.model } : null);
+          const channel = !activeModel ? null
+            : activeModel.transport === 'openai-images' && isMarkupModel(activeModel.model) ? 'markup'
+              : null;
+          const canMask = Boolean(activeModel
+            && activeModel.transport === 'gemini-generate-content'
+            && isHardMaskModel(activeModel.model));
+          setLayerChannel(channel);
+          setMaskCapable(canMask);
+          setActiveModelName(String(activeModel?.model || ''));
+          setSeedream(isSeedreamTransport(activeModel?.transport));
+        };
         const sync = () => {
-          request(ROUTE).then(config => {
-            if (!alive) return;
-            const providers = Array.isArray(config.providers) ? config.providers : [];
-            const active = providers.find(item => item.name === config.default_provider && item.enabled)
-              || providers.find(item => item.enabled) || null;
-            const activeModels = active ? providerModelsOf(active).filter(m => m.enabled !== false) : [];
-            const activeModel = activeModels.find(m => m.model === (config.default_model || config.default_provider_model))
-              || activeModels[0]
-              || (active ? { transport: active.transport, model: active.model } : null);
-            const channel = !activeModel ? null
-              : activeModel.transport === 'openai-images' && isMarkupModel(activeModel.model) ? 'markup'
-                : activeModel.transport === 'gemini-generate-content' && isHardMaskModel(activeModel.model) ? 'mask'
-                  : null;
-            setLayerChannel(channel);
-            setSeedream(isSeedreamTransport(activeModel?.transport));
-          }).catch(() => { /* config unavailable: keep the current mode */ });
+          request(ROUTE).then(applyConfig).catch(() => { /* config unavailable: keep the current mode */ });
         };
         sync();
+        configListeners.add(applyConfig);
         window.addEventListener('focus', sync);
-        return () => { alive = false; window.removeEventListener('focus', sync); };
+        const onVisibility = () => { if (document.visibilityState === 'visible') sync(); };
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+          alive = false;
+          configListeners.delete(applyConfig);
+          window.removeEventListener('focus', sync);
+          document.removeEventListener('visibilitychange', onVisibility);
+        };
       }, []);
+
+      // If the user switches away from Nano Banana 3 while inside the mask submenu, exit back to main.
+      useEffect(() => {
+        if (!maskCapable && menu === 'mask') setMenu('main');
+      }, [maskCapable, menu]);
 
       // Stage size drives the fit scale.
       useEffect(() => {
@@ -2242,8 +2439,9 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!source) return;
         const stored = readAnnotation(source.url);
-        setShapes(stored ? stored.shapes : []);
-        setComments(stored ? stored.comments : []);
+        setShapes(stored ? (stored.shapes || []) : []);
+        setMaskShapes(stored ? (stored.maskShapes || []) : []);
+        setComments(stored ? (stored.comments || []) : []);
         setOwner(source.url);
         setPast([]);
         setFuture([]);
@@ -2255,8 +2453,8 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!source || owner !== source.url) return;
-        writeAnnotation(source.url, { shapes, comments });
-      }, [source, owner, shapes, comments]);
+        writeAnnotation(source.url, { shapes, maskShapes, comments });
+      }, [source, owner, shapes, maskShapes, comments]);
 
 
       const openSource = async candidate => {
@@ -2361,7 +2559,7 @@ window.__ModuleLoader__.load({
       };
 
       // ---- history --------------------------------------------------------
-      const snapshot = () => ({ shapes, comments });
+      const snapshot = () => ({ shapes, maskShapes, comments });
       const remember = (state = snapshot()) => {
         setPast(list => [...list.slice(-79), state]);
         setFuture([]);
@@ -2373,6 +2571,7 @@ window.__ModuleLoader__.load({
         setPast(past.slice(0, -1));
         setFuture([...future, snapshot()]);
         setShapes(previous.shapes);
+        setMaskShapes(previous.maskShapes || []);
         setComments(previous.comments);
         closeEditors();
       };
@@ -2382,8 +2581,39 @@ window.__ModuleLoader__.load({
         setFuture(future.slice(0, -1));
         setPast([...past, snapshot()]);
         setShapes(next.shapes);
+        setMaskShapes(next.maskShapes || []);
         setComments(next.comments);
         closeEditors();
+      };
+      const enterSubmenu = target => {
+        subSnapshotRef.current = { shapes, maskShapes, comments, past, future };
+        setEditing(null);
+        setTextEdit(null);
+        setSelected(null);
+        setPalette(false);
+        setMenu(target);
+      };
+      const cancelSubmenu = () => {
+        const snap = subSnapshotRef.current;
+        subSnapshotRef.current = null;
+        if (snap) {
+          setShapes(snap.shapes);
+          setMaskShapes(snap.maskShapes || []);
+          setComments(snap.comments);
+          setPast(snap.past || []);
+          setFuture(snap.future || []);
+        }
+        closeEditors();
+        setPalette(false);
+        setMenu('main');
+      };
+      const finishSubmenu = () => {
+        if (textEdit) commitText();
+        if (editing) commitComment();
+        subSnapshotRef.current = null;
+        setSelected(null);
+        setPalette(false);
+        setMenu('main');
       };
 
       // ---- text -----------------------------------------------------------
@@ -2538,6 +2768,26 @@ window.__ModuleLoader__.load({
           setEditing({ id: annId(), x: point.x, y: point.y, text: '', isNew: true });
           return;
         }
+        if (menu === 'mask') {
+          setSelected(null);
+          if (!inside) { event.preventDefault(); startPan(event); return; }
+          event.preventDefault();
+          const width = Number((maskStroke / scale).toFixed(2));
+          const id = annId();
+          const shape = maskTool === 'mask-brush' || maskTool === 'mask-erase' || maskTool === 'mask-lasso'
+            ? { id, type: maskTool, width, points: [point] }
+            : { id, type: maskTool, width, x1: point.x, y1: point.y, x2: point.x, y2: point.y };
+          dragRef.current = { kind: 'mask', id, snapshot: snapshot(), changed: false };
+          if (maskTool === 'mask-brush' || maskTool === 'mask-erase') {
+            remember();
+            dragRef.current.changed = true;
+            setMaskShapes(list => [...list, shape]);
+          } else {
+            dragRef.current.pending = shape;
+          }
+          capture(event);
+          return;
+        }
         if (menu !== 'draw') { event.preventDefault(); startPan(event); return; }
 
         if (tool === 'select' || tool === 'text') {
@@ -2586,9 +2836,23 @@ window.__ModuleLoader__.load({
           if (drag.pending) {
             const pending = drag.pending;
             drag.pending = null;
-            setShapes(list => [...list, pending]);
+            if (drag.kind === 'mask') setMaskShapes(list => [...list, pending]);
+            else setShapes(list => [...list, pending]);
           }
         };
+        if (drag.kind === 'mask') {
+          touch();
+          setMaskShapes(list => list.map(item => {
+            if (item.id !== drag.id) return item;
+            if (item.type === 'mask-brush' || item.type === 'mask-erase' || item.type === 'mask-lasso') {
+              const last = item.points[item.points.length - 1];
+              if (last && Math.hypot(last.x - point.x, last.y - point.y) * scale < 1.5) return item;
+              return { ...item, points: [...item.points, point] };
+            }
+            return { ...item, x2: point.x, y2: point.y };
+          }));
+          return;
+        }
         if (drag.kind === 'draw') {
           touch();
           setShapes(list => list.map(item => {
@@ -2633,7 +2897,19 @@ window.__ModuleLoader__.load({
         const drag = dragRef.current;
         dragRef.current = null;
         setPanning(false);
-        if (!drag || drag.kind !== 'draw' || !drag.changed) return;
+        if (!drag || !drag.changed) return;
+        if (drag.kind === 'mask') {
+          const shape = maskShapes.find(item => item.id === drag.id);
+          if (!shape || shape.type === 'mask-brush' || shape.type === 'mask-erase') return;
+          const tiny = shape.type === 'mask-lasso'
+            ? (shape.points || []).length < 3
+            : Math.hypot(shape.x2 - shape.x1, shape.y2 - shape.y1) * scale < 4;
+          if (!tiny) return;
+          setPast(entries => entries.slice(0, -1));
+          setMaskShapes(list => list.filter(item => item.id !== drag.id));
+          return;
+        }
+        if (drag.kind !== 'draw') return;
         // Drop a shape too small to see, and its history entry with it.
         const shape = shapes.find(item => item.id === drag.id);
         if (!shape || shape.type === 'erase') return;
@@ -2670,7 +2946,7 @@ window.__ModuleLoader__.load({
         }
         if (event.key === 'Escape') {
           if (selected) setSelected(null);
-          else if (menu !== 'main') setMenu('main');
+          else if (menu !== 'main') cancelSubmenu();
         }
       };
 
@@ -2793,10 +3069,14 @@ window.__ModuleLoader__.load({
       const exportAnnotation = async () => {
         if (!source || busy) return;
         if (source.draftIndex === null) { notify(t('annNeedsComposerImage'), true); return; }
+        const exportMask = maskCapable && hasMask;
+        const effectiveMode = exportMask ? 'mask' : annotationMode;
         // 分层/硬蒙版/合成 applies to drawn marks only; comments travel as prompt text.
-        const marked = shapes.some(shape => shape.type !== 'erase');
-        if (marked && (mode === 'markup' || mode === 'mask') && source.draftIndex !== 0) {
-          notify(t(mode === 'mask' ? 'annMaskMustBeFirst' : 'annMustBeFirst', { n: String(source.draftIndex + 1) }), true);
+        const marked = exportMask
+          ? true
+          : shapes.some(shape => shape.type !== 'erase');
+        if (marked && (effectiveMode === 'markup' || effectiveMode === 'mask') && source.draftIndex !== 0) {
+          notify(t(effectiveMode === 'mask' ? 'annMaskMustBeFirst' : 'annMustBeFirst', { n: String(source.draftIndex + 1) }), true);
           return;
         }
         if (!composerImages().some(item => item.url === source.url)) {
@@ -2832,7 +3112,7 @@ window.__ModuleLoader__.load({
             return;
           }
           let keys = ANN_SAVED_KEYS;
-          if (mode === 'flatten' && swapActions()) {
+          if (effectiveMode === 'flatten' && swapActions()) {
             // A layer saved earlier for this upload must not also ride the
             // edit of the marked copy, so withdraw it before the swap.
             const earlier = annSaved.get(source.url);
@@ -2859,8 +3139,8 @@ window.__ModuleLoader__.load({
             keys = ['annFallback', 'annFallbackCopy', 'annFallbackSilent'];
           }
           let layer;
-          if (mode === 'mask') {
-            const built = buildBinaryMaskCanvas(source.width, source.height, shapes);
+          if (effectiveMode === 'mask') {
+            const built = buildBinaryMaskCanvas(source.width, source.height, maskShapes);
             if (!built.hasEditable) {
               notify(t('annMaskEmpty'), true);
               return;
@@ -2881,12 +3161,12 @@ window.__ModuleLoader__.load({
           const saved = await request(ANN_ROUTE, {
             method: 'POST',
             body: JSON.stringify({
-              mode, layer: layerData, width: source.width, height: source.height,
+              mode: effectiveMode, layer: layerData, width: source.width, height: source.height,
               comments: kept, sourceName: source.name, sha256, fingerprint, upload: source.url,
             }),
           });
           annSaved.set(source.url, {
-            id: saved.id, mode, sha256, savedAt: Date.now(), shapes, signature: JSON.stringify(kept),
+            id: saved.id, mode: effectiveMode, sha256, savedAt: Date.now(), shapes, maskShapes, signature: JSON.stringify(kept),
           });
           watchUploads();
           annNotify();
@@ -2921,10 +3201,13 @@ window.__ModuleLoader__.load({
 
       const modeName = value => (value === 'markup' ? t('annModeMarkup') : value === 'mask' ? t('annModeMask') : t('annModeFlatten'));
       const savedEntry = source ? annSaved.get(source.url) : null;
-      const savedStale = Boolean(savedEntry) && (savedEntry.shapes !== shapes || savedEntry.mode !== mode
-        || savedEntry.signature !== JSON.stringify(normalizedComments(comments)));
+      const savedStale = Boolean(savedEntry) && (savedEntry.shapes !== shapes || savedEntry.maskShapes !== maskShapes
+        || savedEntry.mode !== mode || savedEntry.signature !== JSON.stringify(normalizedComments(comments)));
+      const hasDraftContent = shapes.some(shape => shape.type !== 'erase')
+        || (maskCapable && hasMask)
+        || comments.length > 0;
       const savedStatus = savedEntry
-        ? h('div', { className: `fmg-ann-status${savedStale ? ' is-stale' : ''}`, role: 'status', onPointerDown: event => { event.stopPropagation(); } },
+        ? h('div', { className: `fmg-ann-status${savedStale ? ' is-stale' : savedEntry.mode === 'mask' ? ' is-mask' : ''}`, role: 'status', onPointerDown: event => { event.stopPropagation(); } },
           h('span', { className: 'fmg-ann-status-dot', 'aria-hidden': true }),
           h('span', { className: 'fmg-ann-status-text', title: savedStale ? t('annPendingStaleHint') : t('annPendingHint') },
             savedStale ? t('annPendingStale') : t('annPending', { mode: modeName(savedEntry.mode) })),
@@ -2937,6 +3220,24 @@ window.__ModuleLoader__.load({
           h('span', { className: 'fmg-ann-status-text', title: t('annSwappedHint') }, t('annSwapped')),
           h('button', { type: 'button', disabled: busy, onClick: () => { void restoreOriginal(); } }, t('annRestore')))
         : null;
+      const idleStatus = !swappedStatus && !savedStatus && source
+        ? h('div', {
+          className: `fmg-ann-status${hasDraftContent ? ' is-stale' : (mode === 'mask' || maskCapable) ? ' is-mask' : ' is-idle'}`,
+          role: 'status',
+          onPointerDown: event => { event.stopPropagation(); },
+        },
+          h('span', { className: 'fmg-ann-status-dot', 'aria-hidden': true }),
+          h('span', {
+            className: 'fmg-ann-status-text',
+            title: hasDraftContent ? t('annUnsavedDraftHint') : t('annIdleHint'),
+          }, hasDraftContent
+            ? t('annUnsavedDraft', { mode: modeName(mode) })
+            : maskCapable && activeModelName
+              ? t('annIdleMaskReady', { model: activeModelName })
+              : activeModelName
+                ? t('annIdleStatus', { mode: modeName(mode), model: activeModelName })
+                : t('annIdleStatusNoModel', { mode: modeName(mode) })))
+        : null;
       const recentText = !recent ? null
         : recent.status === 'sent'
           ? t('annRecentSent', { mode: modeName(recent.mode), time: new Date(recent.consumedAt).toLocaleTimeString() })
@@ -2947,13 +3248,21 @@ window.__ModuleLoader__.load({
       // ---- controls -------------------------------------------------------
       const stopUi = event => { event.stopPropagation(); };
 
+      const isMaskMenu = menu === 'mask';
+      const sliderMin = isMaskMenu ? ANN_MASK_STROKE_MIN : ANN_STROKE_MIN;
+      const sliderMax = isMaskMenu ? ANN_MASK_STROKE_MAX : ANN_STROKE_MAX;
+      const activeStroke = isMaskMenu ? maskStroke : stroke;
+      const setActiveStroke = isMaskMenu ? setMaskStroke : setStroke;
       const strokeFromPointer = event => {
         const rect = sliderRef.current.getBoundingClientRect();
         const rail = { top: rect.top + 16, height: Math.max(1, rect.height - 32) };
         const fromTop = Math.min(1, Math.max(0, (event.clientY - rail.top) / rail.height));
-        setStroke(Math.round(ANN_STROKE_MIN + (1 - fromTop) * (ANN_STROKE_MAX - ANN_STROKE_MIN)));
+        setActiveStroke(Math.round(sliderMin + (1 - fromTop) * (sliderMax - sliderMin)));
       };
-      const strokeRatio = (stroke - ANN_STROKE_MIN) / (ANN_STROKE_MAX - ANN_STROKE_MIN);
+      const strokeRatio = (activeStroke - sliderMin) / (sliderMax - sliderMin);
+      const activeBubbleColor = isMaskMenu
+        ? (maskTool === 'mask-erase' ? '#fff' : '#ff4d6d')
+        : (tool === 'eraser' ? '#fff' : color);
 
       // The slider captures its own pointer, so the knob follows the drag
       // anywhere on screen, not only while the pointer is over the rail.
@@ -2961,7 +3270,7 @@ window.__ModuleLoader__.load({
         ref: sliderRef,
         className: `fmg-ann-slider${sliding ? ' is-sliding' : ''}`,
         role: 'slider', tabIndex: 0, title: t('annStroke'), 'aria-label': t('annStroke'),
-        'aria-valuemin': ANN_STROKE_MIN, 'aria-valuemax': ANN_STROKE_MAX, 'aria-valuenow': stroke,
+        'aria-valuemin': sliderMin, 'aria-valuemax': sliderMax, 'aria-valuenow': activeStroke,
         onPointerDown: event => {
           if (event.button !== 0) return;
           event.preventDefault();
@@ -2983,7 +3292,7 @@ window.__ModuleLoader__.load({
           if (!step) return;
           event.preventDefault();
           event.stopPropagation();
-          setStroke(value => Math.min(ANN_STROKE_MAX, Math.max(ANN_STROKE_MIN, value + step)));
+          setActiveStroke(value => Math.min(sliderMax, Math.max(sliderMin, value + step)));
         },
       },
         h('span', { className: 'fmg-ann-track', 'aria-hidden': true }),
@@ -2992,44 +3301,52 @@ window.__ModuleLoader__.load({
           style: { top: `calc(16px + ${(1 - strokeRatio).toFixed(4)} * (100% - 32px))` },
         }, sliding
           ? h('span', { className: 'fmg-ann-bubble' },
-            h('i', { style: { width: Math.min(stroke, 22), height: Math.min(stroke, 22), background: tool === 'eraser' ? '#fff' : color } }),
-            `${stroke}px`)
+            h('i', { style: { width: Math.min(activeStroke, 20), height: Math.min(activeStroke, 20), background: activeBubbleColor } }),
+            `${activeStroke}px`)
           : null));
 
-      const iconButton = (name, label, props) => h('button', {
-        type: 'button', className: 'fmg-ann-ib', title: label, 'aria-label': label, ...props,
-      }, annGlyph(ANN_ICONS[name], 18));
+      const iconButton = (name, label, props, extraClass) => h('button', {
+        type: 'button', className: extraClass ? `fmg-ann-ib ${extraClass}` : 'fmg-ann-ib', title: label, 'aria-label': label, ...props,
+      }, annGlyph(ANN_ICONS[name], 16));
 
       const textButton = (name, label, props, className) => h('button', {
         type: 'button', className: className || 'fmg-ann-tb', ...props,
-      }, annGlyph(ANN_ICONS[name]), h('span', null, label));
+      }, annGlyph(ANN_ICONS[name], 15), h('span', null, label));
 
-      const layerLabel = layerChannel === 'mask' ? t('annModeMask') : t('annModeMarkup');
       const modeTitle = seedream ? t('annModeSeedream') : !capable ? t('annModeUnsupported')
-        : mode === 'mask' ? t('annModeMaskHint')
-          : mode === 'markup' ? t('annModeMarkupHint')
-            : t('annModeFlattenHint');
+        : annotationMode === 'markup' ? t('annModeMarkupHint') : t('annModeFlattenHint');
 
       const mainBar = h('div', { className: 'fmg-ann-bar', role: 'toolbar', onPointerDown: stopUi },
-        textButton('annotate', t('annAnnotate'), { onClick: () => { setMenu('draw'); setEditing(null); } }),
-        textButton('comment', t('annAddComment'), { onClick: () => { setMenu('comment'); setSelected(null); } }),
-        h('button', {
-          type: 'button', className: 'fmg-ann-tb fmg-ann-mode', title: modeTitle,
-          'aria-label': `${t('annModeFlatten')}/${layerLabel}`,
-          // Not `disabled`: a disabled button shows no tooltip, and the user
-          // should learn why 分层 / 硬蒙版 is unavailable.
-          'aria-disabled': !capable,
-          onClick: () => {
-            if (!capable) { notify(modeTitle, true); return; }
-            const next = mode === layerChannel ? 'flatten' : layerChannel;
-            setPreferredMode(next);
-            storeAnnMode(next);
+        textButton('annotate', t('annAnnotate'), { onClick: () => enterSubmenu('draw') }),
+        maskCapable
+          ? h('button', {
+            type: 'button',
+            className: `fmg-ann-tb${hasMask ? ' is-active' : ''}`,
+            title: t('annModeMaskHint'),
+            'aria-label': t('annMaskEntry'),
+            onClick: () => enterSubmenu('mask'),
+          }, annGlyph(ANN_ICONS.mask, 15), h('span', null, t('annMaskEntry')))
+          : null,
+        textButton('comment', t('annAddComment'), { onClick: () => enterSubmenu('comment') }),
+        !maskCapable
+          ? h('button', {
+            type: 'button',
+            className: 'fmg-ann-tb fmg-ann-mode',
+            title: modeTitle,
+            'aria-label': `${t('annModeFlatten')}/${t('annModeMarkup')}`,
+            'aria-disabled': !capable,
+            onClick: () => {
+              if (!capable) { notify(modeTitle, true); return; }
+              const next = annotationMode === 'markup' ? 'flatten' : 'markup';
+              setPreferredMode(next);
+              storeAnnMode(next);
+            },
           },
-        },
-          annGlyph(ANN_ICONS.layers),
-          h('span', { className: mode === 'flatten' ? 'is-on' : 'is-off' }, t('annModeFlatten')),
-          h('span', { className: 'is-slash', 'aria-hidden': true }, '/'),
-          h('span', { className: mode === layerChannel ? 'is-on' : 'is-off' }, layerLabel)),
+            annGlyph(ANN_ICONS.layers, 15),
+            h('span', { className: annotationMode === 'flatten' ? 'is-on' : 'is-off' }, t('annModeFlatten')),
+            h('span', { className: 'is-slash', 'aria-hidden': true }, '/'),
+            h('span', { className: annotationMode === 'markup' ? 'is-on' : 'is-off' }, t('annModeMarkup')))
+          : null,
         h('span', { className: 'fmg-ann-sep', 'aria-hidden': true }),
         textButton('save', busy ? t('annExporting') : t('annExport'), {
           disabled: busy, onClick: () => { void exportAnnotation(); },
@@ -3037,9 +3354,10 @@ window.__ModuleLoader__.load({
 
       const drawBar = h('div', { className: 'fmg-ann-bar', role: 'toolbar', onPointerDown: stopUi },
         ANN_DRAW_TOOLS.map(([name, labelKey]) => h('button', {
-          key: name, type: 'button', className: 'fmg-ann-ib', title: t(labelKey), 'aria-label': t(labelKey),
-          'aria-pressed': tool === name, onClick: () => { setTool(name); if (name !== 'select' && name !== 'text') setSelected(null); },
-        }, annGlyph(ANN_ICONS[name], 18))),
+          key: name, type: 'button', className: 'fmg-ann-ib',
+          title: t(labelKey), 'aria-label': t(labelKey), 'aria-pressed': tool === name,
+          onClick: () => { setTool(name); if (name !== 'select' && name !== 'text') setSelected(null); },
+        }, annGlyph(ANN_ICONS[name], 16))),
         h('button', {
           type: 'button', className: 'fmg-ann-dot', title: t('annColor'), 'aria-label': t('annColor'),
           'aria-expanded': palette, onClick: () => setPalette(open => !open),
@@ -3053,12 +3371,32 @@ window.__ModuleLoader__.load({
           onClick: () => { remember(); setShapes([]); setSelected(null); setTextEdit(null); },
         }),
         h('span', { className: 'fmg-ann-sep', 'aria-hidden': true }),
-        iconButton('check', t('annDone'), { onClick: () => { if (textEdit) commitText(); setSelected(null); setMenu('main'); } }));
+        iconButton('close', t('annDiscard'), { onClick: cancelSubmenu }, 'is-cancel'),
+        iconButton('check', t('annDone'), { onClick: finishSubmenu }, 'is-done'));
+
+      const maskBar = h('div', { className: 'fmg-ann-bar', role: 'toolbar', onPointerDown: stopUi },
+        ANN_MASK_TOOLS.map(([name, labelKey, iconKey]) => h('button', {
+          key: name, type: 'button', className: 'fmg-ann-ib',
+          title: t(labelKey), 'aria-label': t(labelKey), 'aria-pressed': maskTool === name,
+          onClick: () => setMaskTool(name),
+        }, annGlyph(ANN_ICONS[iconKey], 16))),
+        iconButton('eraser', t('annMaskToolEraser'), { 'aria-pressed': maskTool === 'mask-erase', onClick: () => setMaskTool('mask-erase') }),
+        h('span', { className: 'fmg-ann-sep', 'aria-hidden': true }),
+        iconButton('undo', t('annUndo'), { disabled: !past.length, onClick: undo }),
+        iconButton('redo', t('annRedo'), { disabled: !future.length, onClick: redoLast }),
+        iconButton('trash', t('annClear'), {
+          disabled: !maskShapes.length,
+          onClick: () => { remember(); setMaskShapes([]); },
+        }),
+        h('span', { className: 'fmg-ann-sep', 'aria-hidden': true }),
+        iconButton('close', t('annDiscard'), { onClick: cancelSubmenu }, 'is-cancel'),
+        iconButton('check', t('annDone'), { onClick: finishSubmenu }, 'is-done'));
 
       const commentBar = h('div', { className: 'fmg-ann-bar', role: 'toolbar', onPointerDown: stopUi },
-        h('span', { className: 'fmg-ann-prompt' }, annGlyph(ANN_ICONS.comment), t('annCommentHint')),
+        h('span', { className: 'fmg-ann-prompt' }, annGlyph(ANN_ICONS.comment, 15), t('annCommentHint')),
+        iconButton('close', t('annDiscard'), { onClick: cancelSubmenu }, 'is-cancel'),
         textButton('check', t('annDone'), {
-          onClick: () => { if (editing) commitComment(); setMenu('main'); },
+          onClick: finishSubmenu,
         }, 'fmg-ann-save'));
 
       const paletteMenu = palette && menu === 'draw'
@@ -3207,31 +3545,54 @@ window.__ModuleLoader__.load({
             onBlur: () => commitText(),
           }));
         }
+      }
 
-        const overImage = hover && hover.x >= frame.left && hover.x <= frame.left + frame.width
-          && hover.y >= frame.top && hover.y <= frame.top + frame.height;
-        if (menu === 'draw' && ANN_PIP_TOOLS.includes(tool) && overImage && !spaceHeld && !panning && !sliding && !textEdit) {
-          overlays.push(h('div', {
-            key: 'pip', className: 'fmg-ann-pip',
-            style: {
-              left: hover.x, top: hover.y, width: Math.max(4, stroke), height: Math.max(4, stroke),
-              background: tool === 'eraser' ? 'rgba(255,255,255,.35)' : `${color}55`,
-            },
-          }));
-        }
+      const overImage = Boolean(source && frame && hover
+        && hover.x >= frame.left && hover.x <= frame.left + frame.width
+        && hover.y >= frame.top && hover.y <= frame.top + frame.height);
+      const showDrawPip = menu === 'draw' && ANN_PIP_TOOLS.includes(tool);
+      const showMaskPip = menu === 'mask' && ANN_MASK_PIP_TOOLS.includes(maskTool);
+      const pipVisible = Boolean((showDrawPip || showMaskPip) && overImage && !spaceHeld && !panning && !sliding && !textEdit);
+      if (pipVisible) {
+        const pipSize = Math.max(4, showMaskPip ? maskStroke : stroke);
+        const pipBg = showMaskPip
+          ? (maskTool === 'mask-erase' ? 'rgba(255,255,255,.35)' : 'rgba(255,77,109,.35)')
+          : (tool === 'eraser' ? 'rgba(255,255,255,.35)' : `${color}55`);
+        overlays.push(h('div', {
+          key: 'pip', className: 'fmg-ann-pip',
+          style: { left: hover.x, top: hover.y, width: pipSize, height: pipSize, background: pipBg },
+        }));
       }
 
       const drawCursor = () => {
         if (panning) return 'grabbing';
         if (spaceHeld || menu === 'main') return 'grab';
+        if (pipVisible) return 'none';
+        if (!overImage && (menu === 'draw' || menu === 'mask')) return 'grab';
         if (menu === 'comment') return 'crosshair';
+        if (menu === 'mask') return 'crosshair';
         if (tool === 'text') return 'text';
         if (tool === 'select') return 'default';
-        if (ANN_PIP_TOOLS.includes(tool)) return 'none';
         return 'crosshair';
       };
 
       const hiddenText = textEdit ? textEdit.id : null;
+      const maskOutlineWidth = Number((1.5 / Math.max(scale, 0.1)).toFixed(2));
+      const maskFillElements = maskShapes.reduce((painted, shape) => {
+        if (shape.type === 'mask-erase') {
+          return painted.length ? [h('g', { key: `mask-erase-${shape.id}`, mask: `url(#fmg-ann-mask-erase-${shape.id})` }, painted)] : painted;
+        }
+        const node = renderMaskShape(shape, 'fill', maskOutlineWidth);
+        return node ? [...painted, node] : painted;
+      }, []);
+      const maskOutlineElements = maskShapes
+        .filter(shape => shape.type !== 'mask-erase')
+        .map(shape => renderMaskShape(shape, 'outline', maskOutlineWidth))
+        .filter(Boolean);
+      const showMaskOverlay = maskCapable && (menu === 'mask' || hasMask);
+      const showSlider = (menu === 'draw' && ANN_STROKE_TOOLS.includes(tool))
+        || (menu === 'mask' && ANN_MASK_STROKE_TOOLS.includes(maskTool));
+
       const stage = source && frame
         ? h('div', {
           ref: stageRef,
@@ -3270,16 +3631,32 @@ window.__ModuleLoader__.load({
                       ? [shape.points[0], { x: shape.points[0].x + 0.01, y: shape.points[0].y }]
                       : shape.points),
                     fill: 'none', stroke: '#000', strokeWidth: shape.width, strokeLinecap: 'round', strokeLinejoin: 'round',
+                  }))),
+                maskShapes.filter(shape => shape.type === 'mask-erase').map(shape => h('mask', {
+                  key: shape.id, id: `fmg-ann-mask-erase-${shape.id}`, maskUnits: 'userSpaceOnUse',
+                  x: 0, y: 0, width: source.width, height: source.height,
+                },
+                  h('rect', { x: 0, y: 0, width: source.width, height: source.height, fill: '#fff' }),
+                  h('polyline', {
+                    points: polyPoints(shape.points.length === 1
+                      ? [shape.points[0], { x: shape.points[0].x + 0.01, y: shape.points[0].y }]
+                      : shape.points),
+                    fill: 'none', stroke: '#000', strokeWidth: shape.width, strokeLinecap: 'round', strokeLinejoin: 'round',
                   })))),
               shapes.reduce((painted, shape) => {
                 if (shape.type === 'erase') {
                   return painted.length ? [h('g', { key: `erase-${shape.id}`, mask: `url(#fmg-ann-erase-${shape.id})` }, painted)] : painted;
                 }
-                return shape.id === hiddenText ? painted : [...painted, renderShape(shape, mode === 'mask')];
-              }, []))),
+                return shape.id === hiddenText ? painted : [...painted, renderShape(shape)];
+              }, []),
+              showMaskOverlay
+                ? h('g', { key: 'mask-overlay', className: 'fmg-ann-mask-overlay' },
+                  h('g', { opacity: 0.42 }, maskFillElements),
+                  maskOutlineElements)
+                : null)),
           h('div', { className: 'fmg-ann-layer' }, overlays),
-          menu === 'draw' && ANN_STROKE_TOOLS.includes(tool) ? slider : null,
-          swappedStatus || savedStatus,
+          showSlider ? slider : null,
+          swappedStatus || savedStatus || idleStatus,
           h('div', { className: 'fmg-ann-zoom', onPointerDown: stopUi },
             iconButton('minus', t('annZoomOut'), { onClick: () => zoomTo(zoom => zoom / 1.25) }),
             h('button', {
@@ -3303,7 +3680,11 @@ window.__ModuleLoader__.load({
         return types.includes('text/uri-list') || types.includes('text/plain');
       };
 
-      const bar = !source ? null : menu === 'draw' ? drawBar : menu === 'comment' ? commentBar : mainBar;
+      const bar = !source ? null
+        : menu === 'draw' ? drawBar
+          : menu === 'mask' ? maskBar
+            : menu === 'comment' ? commentBar
+              : mainBar;
 
       return h('section', {
         ref: rootRef,
@@ -3412,6 +3793,7 @@ window.__ModuleLoader__.load({
             }),
           });
           setView(next); setOpen(false);
+          notifyConfigChanged(next);
         } catch (e) {
           setError(e.message);
           if (e.status === 409) void load();

@@ -12,6 +12,7 @@ import math
 import mimetypes
 import os
 from pathlib import Path
+import re
 import sys
 import time
 from typing import Any
@@ -45,6 +46,7 @@ from transport_common import (
 
 
 TRANSPORT_NAME = "gemini-generate-content"
+CLIENT_USER_AGENT = "Fmage/0.1.0 (Gemini generateContent transport)"
 SUPPORTED_MODELS = frozenset(banana_models.wire_models_for(TRANSPORT_NAME))
 DEFAULT_RESOLUTION = "2K"
 DEFAULT_ASPECT = "1:1"
@@ -109,14 +111,37 @@ def normalized_model(model: str) -> str:
     return value
 
 
+VERTEX_DEFAULT_VERSION = "v1beta1"
+
+
+def is_vertex_base_url(base_url: str) -> bool:
+    host = (urllib.parse.urlsplit(base_url.strip()).hostname or "").lower()
+    return host == "aiplatform.googleapis.com" or host.endswith("-aiplatform.googleapis.com")
+
+
+def _vertex_base_path(path: str) -> str:
+    """Vertex AI paths: /{version}[/projects/{p}/locations/{l}]/publishers/google/models/{model}.
+    A bare host is express mode (API key, global); the default version is v1beta1."""
+    segments = [segment for segment in path.split("/") if segment]
+    if segments and segments[-1] in {"publishers", "google", "models"}:
+        while segments and segments[-1] in {"publishers", "google", "models"}:
+            segments.pop()
+    if not segments or not segments[0].startswith("v1"):
+        segments.insert(0, VERTEX_DEFAULT_VERSION)
+    return "/" + "/".join([*segments, "publishers", "google", "models"])
+
+
 def generate_content_endpoint(base_url: str, model: str, *, stream: bool = False) -> str:
     parsed = urllib.parse.urlsplit(base_url.strip())
-    base_path = parsed.path.rstrip("/")
-    if not base_path.endswith(("/v1", "/v1beta")):
-        base_path += "/v1beta"
     model_id = urllib.parse.quote(normalized_model(model), safe="")
     method = "streamGenerateContent" if stream else "generateContent"
-    path = f"{base_path}/models/{model_id}:{method}"
+    if is_vertex_base_url(base_url):
+        path = f"{_vertex_base_path(parsed.path)}/{model_id}:{method}"
+    else:
+        base_path = parsed.path.rstrip("/")
+        if not base_path.endswith(("/v1", "/v1beta")):
+            base_path += "/v1beta"
+        path = f"{base_path}/models/{model_id}:{method}"
     query = parsed.query
     if stream:
         pairs = [
@@ -626,9 +651,12 @@ def json_request(
     *,
     stream: bool = False,
 ) -> dict[str, Any]:
+    # Without an explicit User-Agent, urllib sends "Python-urllib/x.y", which
+    # Cloudflare-fronted relays reject with error 1010 (browser_signature_banned).
     headers = {
         "Content-Type": "application/json",
         "Accept": SSE_ACCEPT_HEADER if stream else "application/json",
+        "User-Agent": CLIENT_USER_AGENT,
     }
     if auth_scheme == "bearer":
         headers["Authorization"] = f"Bearer {api_key_value}"
@@ -678,8 +706,35 @@ def data_response_from_candidates(response: dict[str, Any]) -> dict[str, Any]:
                 }
             )
     if not data:
+        data = _data_uri_images_from_text_parts(candidates)
+    if not data:
         raise RuntimeError("Gemini response contained no inline image data.")
     return {"data": data}
+
+
+_TEXT_DATA_URI = re.compile(r"data:(image/[A-Za-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)")
+
+
+def _data_uri_images_from_text_parts(candidates: list[Any]) -> list[dict[str, Any]]:
+    """Some relays emulate generateContent over chat completions and return the
+    image as a Markdown data URI inside a text part instead of inlineData."""
+    found: list[dict[str, Any]] = []
+    for candidate in candidates:
+        content = candidate.get("content") if isinstance(candidate, dict) else None
+        parts = content.get("parts") if isinstance(content, dict) else None
+        if not isinstance(parts, list):
+            continue
+        for part in parts:
+            if not isinstance(part, dict) or part.get("thought") is True:
+                continue
+            text = part.get("text")
+            if not isinstance(text, str) or "data:image/" not in text:
+                continue
+            for match in _TEXT_DATA_URI.finditer(text):
+                payload = re.sub(r"\s+", "", match.group(2))
+                if payload:
+                    found.append({"b64_json": payload, "mimeType": match.group(1)})
+    return found
 
 
 def write_manifest(

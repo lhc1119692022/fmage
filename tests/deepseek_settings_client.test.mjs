@@ -62,6 +62,9 @@ test('client.js parses cleanly, matches zh/en locale keys and renders settings w
   const loadingTree = component({ t: key => dictionaries.dicts.zh[key] ?? key, close() {} });
   assert.equal(loadingTree.type, 'section');
   // Loaded state (with mocked useState returning view/draft) renders without ReferenceError.
+  assert.match(style.textContent, /\.fmg-ann-stage\{[^}]*radial-gradient/, 'workbench stage renders a subtle dot-grid background');
+  assert.match(style.textContent, /\.fmg-ann-bar\{[^}]*border-radius:999px/, 'workbench toolbar uses pill shape');
+  assert.match(style.textContent, /\.fmg-ann-knob\{[^}]*border-radius:50%/, 'brush slider knob is strictly circular');
   let stateCall = 0;
   const sampleView = {
     path: '/Users/demo/providers.json', exists: true, revision: 'r1', config_source: 'FMAGE_CONFIG',
@@ -443,6 +446,137 @@ test('model blocks only exist when added, and changed credentials prune models u
   await findNodes(renderSettings({ ...hubDraft, providers: [untouched] }), n => n.children?.includes('保存'))[0].props.onClick();
   assert.equal(modelCalls.length, 0);
   assert.equal(lastPut.changes.providers[0].models.length, 4);
+});
+
+test('sidebar workbench separates Mask from Annotate, provides cancel buttons, and renders mask selection overlay', async () => {
+  let stateValues = [];
+  let stateIndex = 0;
+  const setStateFns = [];
+  const effects = [];
+  const reactStub = {
+    Fragment: Symbol('Fragment'),
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useState: initial => {
+      const idx = stateIndex++;
+      if (idx >= stateValues.length) stateValues.push(typeof initial === 'function' ? initial() : initial);
+      const setter = val => { stateValues[idx] = typeof val === 'function' ? val(stateValues[idx]) : val; };
+      setStateFns[idx] = setter;
+      return [stateValues[idx], setter];
+    },
+    useEffect: fn => { effects.push(fn); },
+    useCallback: fn => fn,
+    useRef: current => ({ current }),
+  };
+  const preferences = new Map();
+  const localStorage = { getItem: k => preferences.get(k) ?? null, setItem: (k, v) => preferences.set(k, v) };
+  const sampleConfig = {
+    default_provider: 'relay',
+    default_model: 'gemini-nano-banana-3',
+    providers: [{
+      name: 'relay', enabled: true, transport: 'openai-images', model: 'gpt-image-2.5-sunburst',
+      models: [
+        { model: 'gpt-image-2.5-sunburst', transport: 'openai-images', enabled: true },
+        { model: 'gemini-nano-banana-3', transport: 'gemini-generate-content', enabled: true },
+      ],
+    }],
+  };
+  const { plugin, style } = loadClient(id => (id === 'react' ? reactStub : {}), {
+    localStorage,
+    fetch: async () => Response.json(sampleConfig),
+  });
+
+  let dictionaries; let panelComponent; let pillComponent;
+  const owner = {
+    get: () => ({ register: () => () => {} }),
+    effect: fn => fn(),
+    slots: {
+      inject: (_name, cb) => cb(),
+      register: (_options, c) => { panelComponent = c; },
+    },
+  };
+  const ctx = {
+    effect: fn => fn(),
+    inject: (_names, cb) => cb(owner),
+    get: () => undefined,
+    locale: {
+      register: (_ns, dicts) => { dictionaries = dicts; return () => {}; },
+      bind: () => (key, vars = {}) => String(dictionaries.zh[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? `{${k}}`),
+    },
+    slots: {
+      inject: (_name, cb) => cb(),
+      register: (options, c) => { if (options.name === 'conversation.input.right') pillComponent = c; },
+    },
+  };
+  plugin.apply(ctx);
+  assert.ok(panelComponent && pillComponent);
+  assert.doesNotMatch(style.textContent, /fmg-ann-knob-core/, 'slider knob stays a clean crisp circle without inner dots');
+  assert.match(style.textContent, /\.fmg-ann-knob\{[^}]*border-radius:50%;corner-shape:round/, 'slider knob overrides DSH squircle with corner-shape: round');
+  assert.match(style.textContent, /\.fmg-ann-bar\{[^}]*border-radius:999px;corner-shape:round/, 'toolbar pill overrides DSH squircle with corner-shape: round');
+  assert.match(style.textContent, /fmg-marching-ants/, 'mask selection renders dashed marching-ants outline');
+
+  const findNodes = (node, pred, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { node.forEach(n => findNodes(n, pred, out)); return out; }
+    if (pred(node)) out.push(node);
+    findNodes(node.children, pred, out);
+    return out;
+  };
+
+  const renderPanel = (initialMenu = 'main') => {
+    stateIndex = 0;
+    effects.length = 0;
+    return panelComponent({
+      inputActions: { insertText: () => false, captureInsertion: () => ({}) },
+      initialSource: { url: 'blob:test', name: 'sample.png', draftIndex: 0, width: 640, height: 480 },
+      initialMenu,
+    });
+  };
+
+  renderPanel('main');
+  for (const fn of effects) { try { fn(); } catch { /* ignore DOM-only effects */ } }
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const stageIdx = stateValues.findIndex(v => v && typeof v === 'object' && 'width' in v && 'height' in v && v.width === 0);
+  assert.ok(stageIdx >= 0);
+  setStateFns[stageIdx]({ width: 640, height: 480 });
+
+  // Main bar: separate 标注 and 蒙版 buttons (蒙版 enabled for NB3; inapplicable 合成/分层 hidden)
+  const mainTree = renderPanel('main');
+  const maskEntryBtn = findNodes(mainTree, n => n.type === 'button' && n.props?.['aria-label'] === '蒙版')[0];
+  assert.ok(maskEntryBtn, 'top-level bar has dedicated 蒙版 button');
+  assert.equal(findNodes(mainTree, n => typeof n.props?.className === 'string' && n.props.className.includes('fmg-ann-mode')).length, 0, 'inapplicable 合成/分层 toggle is hidden on NB3');
+  const statusNodes = findNodes(mainTree, n => typeof n.props?.className === 'string' && n.props.className.includes('fmg-ann-status-text'));
+  assert.ok(statusNodes.some(n => String(n.children?.[0] || '').includes('支持硬蒙版') && String(n.children?.[0] || '').includes('gemini-nano-banana-3')));
+
+  // Enter 蒙版 submenu: dedicated mask tools + close/cancel + done, no arrow/text, no banner, cursor visible outside image
+  maskEntryBtn.props.onClick();
+  const maskTree = renderPanel('main');
+  for (const label of ['涂抹选区', '套索选区', '矩形选区', '椭圆选区', '擦除选区', '关闭并放弃本次改动', '完成']) {
+    const btn = findNodes(maskTree, n => n.type === 'button' && n.props?.['aria-label'] === label)[0];
+    assert.ok(btn, `mask bar has ${label}`);
+  }
+  assert.equal(findNodes(maskTree, n => n.type === 'button' && n.props?.['aria-label'] === '箭头').length, 0);
+  assert.equal(findNodes(maskTree, n => typeof n.props?.className === 'string' && n.props.className.includes('fmg-ann-banner')).length, 0);
+  const maskStage = findNodes(maskTree, n => n.props?.className === 'fmg-ann-stage')[0];
+  assert.notEqual(maskStage.props.style.cursor, 'none', 'cursor stays visible outside the image in mask mode');
+  assert.ok(findNodes(maskTree, n => n.props?.className === 'fmg-ann-mask-overlay').length === 1);
+  // Clicking close returns to main bar
+  const maskCloseBtn = findNodes(maskTree, n => n.type === 'button' && n.props?.['aria-label'] === '关闭并放弃本次改动')[0];
+  maskCloseBtn.props.onClick();
+  const backMain = renderPanel('main');
+  assert.ok(findNodes(backMain, n => n.type === 'button' && n.props?.['aria-label'] === '蒙版').length === 1);
+
+  // Enter 标注 submenu: keeps full drawing tools (including arrow/text) + close/cancel button, no banner, cursor visible outside image
+  const drawBtn = findNodes(backMain, n => n.type === 'button' && JSON.stringify(n.children).includes('标注'))[0];
+  drawBtn.props.onClick();
+  const drawTree = renderPanel('main');
+  for (const label of ['画笔', '箭头', '方框', '椭圆', '文字', '关闭并放弃本次改动', '完成']) {
+    const btn = findNodes(drawTree, n => n.type === 'button' && n.props?.['aria-label'] === label)[0];
+    assert.ok(btn, `draw bar has ${label}`);
+    assert.notEqual(btn.props.disabled, true, `${label} stays usable in 标注`);
+  }
+  assert.equal(findNodes(drawTree, n => typeof n.props?.className === 'string' && n.props.className.includes('fmg-ann-banner')).length, 0);
+  const drawStage = findNodes(drawTree, n => n.props?.className === 'fmg-ann-stage')[0];
+  assert.notEqual(drawStage.props.style.cursor, 'none', 'cursor stays visible outside the image in draw mode');
 });
 
 test('client registers the Fmage settings section and renders its loading state', { skip: !available && 'DSH checkout not found' }, () => {

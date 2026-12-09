@@ -173,6 +173,30 @@ class OriginalSwapTests(unittest.TestCase):
         self.assertNotIn("annotation_applied", content)
         self.assertTrue(content["annotation_waiting_not_matched"])
 
+    def test_hard_mask_layer_restores_original_for_nano_banana_3(self) -> None:
+        session = self.session(model="gemini-nano-banana-3", transport="gemini-generate-content")
+        config_path = session.data_home / "providers.json"
+        cfg = json.loads(config_path.read_text(encoding="utf-8"))
+        cfg["providers"]["test"]["base_url"] = "https://example.invalid"
+        config_path.write_text(json.dumps(cfg), encoding="utf-8")
+        source = photo((2400, 1600), seed=11)
+        drawn_on = session.data_home / "drawn-nb3.png"
+        source.save(drawn_on)
+        self.store_original(session, source)
+        layer = session.add_layer("mask", (2400, 1600), binding=binding_of(drawn_on))
+        # Write an actual monochrome hard mask with a white editable patch.
+        mask_img = Image.new("L", (2400, 1600), 0)
+        for y in range(200, 400):
+            for x in range(200, 400):
+                mask_img.putpixel((x, y), 255)
+        mask_img.save(layer, format="PNG")
+        copy = self.attachment(session, source)
+        content = self.edit(session, copy)["structuredContent"]
+        self.assertEqual(content["annotation_applied"], "mask")
+        self.assertEqual(Path(content["mask"]).resolve(), layer.resolve())
+        self.assertEqual(content["original_restored"][0]["width"], 2400)
+        self.assertNotIn("annotation_waiting_not_matched", content)
+
 
 if __name__ == "__main__":
     unittest.main()

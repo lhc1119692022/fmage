@@ -129,6 +129,44 @@ class NanoBanana3GeminiTransportTests(unittest.TestCase):
         self.assertEqual(len(normalized["data"]), 1)
         self.assertEqual(base64.b64decode(normalized["data"][0]["b64_json"]), final_bytes)
 
+    def test_markdown_data_uri_in_text_part_is_accepted_as_fallback(self) -> None:
+        image_bytes = png_bytes((24, 24), (0, 0, 255))
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        response = {"candidates": [{"content": {"role": "model", "parts": [
+            {"text": f"Here you go\n![image](data:image/png;base64,{encoded})"},
+        ]}}]}
+        normalized = transport.data_response_from_candidates(response)
+        self.assertEqual(len(normalized["data"]), 1)
+        self.assertEqual(normalized["data"][0]["mimeType"], "image/png")
+        self.assertEqual(base64.b64decode(normalized["data"][0]["b64_json"]), image_bytes)
+        # Real inlineData always wins over text data URIs.
+        inline = png_bytes((8, 8), (1, 2, 3))
+        response["candidates"][0]["content"]["parts"].append(
+            {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(inline).decode("ascii")}})
+        normalized = transport.data_response_from_candidates(response)
+        self.assertEqual([base64.b64decode(item["b64_json"]) for item in normalized["data"]], [inline])
+        with self.assertRaises(RuntimeError):
+            transport.data_response_from_candidates({"candidates": [{"content": {"parts": [{"text": "no image"}]}}]})
+
+    def test_vertex_ai_base_urls_build_publisher_model_endpoints(self) -> None:
+        build = transport.generate_content_endpoint
+        model = "gemini-nano-banana-3"
+        suffix = f"publishers/google/models/{model}:generateContent"
+        self.assertEqual(build("https://aiplatform.googleapis.com", model),
+                         f"https://aiplatform.googleapis.com/v1beta1/{suffix}")
+        self.assertEqual(build("https://aiplatform.googleapis.com/v1", model),
+                         f"https://aiplatform.googleapis.com/v1/{suffix}")
+        project = "https://us-central1-aiplatform.googleapis.com/v1/projects/p1/locations/us-central1"
+        self.assertEqual(build(project, model), f"{project}/{suffix}")
+        self.assertEqual(build(project + "/publishers/google/models/", model), f"{project}/{suffix}")
+        self.assertEqual(build("https://aiplatform.googleapis.com", model, stream=True),
+                         f"https://aiplatform.googleapis.com/v1beta1/publishers/google/models/{model}:streamGenerateContent?alt=sse")
+        # Gemini API and relays keep the /v1beta/models layout.
+        self.assertEqual(build("https://generativelanguage.googleapis.com", model),
+                         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent")
+        self.assertEqual(build("https://relay.example/v1beta", model),
+                         f"https://relay.example/v1beta/models/{model}:generateContent")
+
     def test_v1beta_and_image_config_required_for_8k_background_and_mask(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             out_dir = Path(directory) / "out"

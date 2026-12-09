@@ -3753,7 +3753,11 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
     // original the composer uploaded goes instead, before the annotation lookup
     // so a layer bound to the original's bytes matches exactly.
     let originalsRestored = [];
-    if (SIDEBAR_ENABLED && command === "edit" && (isOpenAiCompatibleImageProvider(provider) || isSeedreamProvider(provider))) {
+    if (SIDEBAR_ENABLED && command === "edit" && (
+      isOpenAiCompatibleImageProvider(provider)
+      || isSeedreamProvider(provider)
+      || isHardMaskCapableProvider(provider)
+    )) {
       const restoredInputs = await restoreOriginalInputs(imageInputPaths(args.images), tempDir);
       if (restoredInputs.restored.length) {
         args = { ...args, images: restoredInputs.images };
