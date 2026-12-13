@@ -15,23 +15,20 @@ const hooks = registerHooks({
     return next(specifier, context);
   },
 });
-const effects = [];
-const lifecycle = new AbortController();
+// Use Cordis for root identity, generator effects and their cleanup. Keep the
+// legacy tools.view() surface here; the full profile exercises the native root.
+const { Context } = await import('@deepseek-ai/cordis');
+const ctx = new Context();
 const tools = new Map();
 let provider;
-let invalidations = 0;
-const ctx = {
-  logger: console,
-  fiber: { uid: 'fmage-test' },
-  get() { return undefined; },
-  inject() {},
-  on() {},
-  effect(factory) { const dispose = factory(); effects.push(dispose); return dispose; },
-  skills: { registerProvider(create) { provider = create({ signal: lifecycle.signal, invalidate() { invalidations++; } }); } },
-  tools: { view() { return { visible: tools }; }, register(tool) { tools.set(tool.name, tool); return () => tools.delete(tool.name); } },
-  async plugin(plugin, config) { await plugin.apply(ctx, plugin.Config(config)); },
-};
-ctx.root = ctx;
+const lifecycle = new AbortController();
+ctx.provide('skills', {
+  registerProvider(create) { provider = create({ signal: lifecycle.signal, invalidate() {} }); },
+});
+ctx.provide('tools', {
+  view() { return { visible: tools }; },
+  register(tool) { tools.set(tool.name, tool); return () => tools.delete(tool.name); },
+});
 try {
   const manifest = JSON.parse(readFileSync(join(target, 'package.json'), 'utf8'));
   const plugin = await import(pathToFileURL(join(target, manifest.exports['.'])).href);
@@ -54,10 +51,15 @@ try {
   assert(!tools.has('mcp__Fmage__probe_image_generation'));
   assert(!tools.has('mcp__Fmage__trace_image_job_plan'));
   assert(tools.has('mcp__Fmage__regress_image'));
+  if (manifest.exports['.'] === './index.mjs' && JSON.parse(readFileSync(join(target, '.fmage-build.json'), 'utf8')).distribution !== 'npm') {
+    const receipt = JSON.parse(readFileSync(join(target, '.fmage-runtime.json'), 'utf8'));
+    assert.equal(receipt.toolCount, tools.size);
+    assert.equal(receipt.mcpReady, true);
+  }
   console.log(JSON.stringify({ nativeDesktopBridge: true, skillCount: catalog.length, tools: [...tools.keys()] }));
 } finally {
   lifecycle.abort();
-  for (const dispose of effects.reverse()) await dispose?.();
+  await ctx.fiber.dispose();
   try { unlinkSync(join(target, '.fmage-runtime.json')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   hooks.deregister();
 }

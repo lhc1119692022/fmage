@@ -50,10 +50,24 @@ writeFileSync(config, '[]\n');
 const loaded = boot.loadProfileDirectory('dsh', profile, anchor);
 assert.deepEqual(loaded.skippedBundles, []);
 const resolution = await boot.createRuntimeResolution({ installAnchor: anchor, profile: loaded, home: temp });
+// Resolve only against the selected host. Earlier releases had no separate
+// native registry, and their system prompt needed no session projection.
+function optionalRow(id) {
+  const name = `@deepseek-ai/dsh-${id}`;
+  try { require.resolve(name); }
+  catch (error) {
+    if (error.code === 'MODULE_NOT_FOUND') return [];
+    throw error;
+  }
+  return [{ id, name }];
+}
 const patches = [{ insert: [
+  ...optionalRow('session-data-persisted'),
+  ...optionalRow('session-projection'),
   { id: 'system-prompt', name: '@deepseek-ai/dsh-system-prompt' },
   { id: 'skill', name: '@deepseek-ai/dsh-skill' },
   { id: 'tools', name: '@deepseek-ai/dsh-tools' },
+  ...optionalRow('tool-registry-native'),
 ] }, ...loaded.layers.flatMap(layer => layer.patches)];
 let ctx;
 try {
@@ -66,7 +80,10 @@ try {
   for (const name of ['fmage-direct', 'fmage-svg', 'fmage-gif', 'fmage-seedream-layers']) {
     assert.equal(skills.find(s => s.name === name).invocation.modelInvocable, false);
   }
-  const names = [...ctx.tools.view().visible.keys()].filter(n => n.startsWith('mcp__Fmage__'));
+  const entries = typeof ctx.tools.getAll === 'function'
+    ? ctx.tools.getAll().map(tool => tool.name)
+    : [...ctx.tools.view().visible.keys()];
+  const names = entries.filter(n => n.startsWith('mcp__Fmage__'));
   assert.equal(names.length, 11);
   assert(names.includes('mcp__Fmage__generate_image'));
   assert(names.includes('mcp__Fmage__generate_svg'));
@@ -76,6 +93,8 @@ try {
   assert(names.includes('mcp__Fmage__regress_image'));
   const receipt = JSON.parse(readFileSync(join(target, '.fmage-runtime.json'), 'utf8'));
   assert.equal(receipt.pid, process.pid);
+  assert.equal(receipt.version, manifest.version);
+  assert.equal(receipt.skillCount, skills.length);
   assert.equal(receipt.toolCount, names.length);
   assert.equal(receipt.mcpReady, true, 'A fully registered MCP must report ready');
   console.log(JSON.stringify({ nativeProfileLoader: true, isolatedProbe: true, skills: skills.length, tools: names.length }));

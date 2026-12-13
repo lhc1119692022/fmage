@@ -1,5 +1,5 @@
 // Native desktop Cordis bundle; no shared filesystem skill registration.
-import { existsSync, readFileSync, writeFileSync, watchFile, unwatchFile, renameSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, watchFile, unwatchFile } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
@@ -8,6 +8,7 @@ import { BUNDLED_SKILL_RANK } from '@deepseek-ai/dsh-skill';
 import * as mcpClient from '@deepseek-ai/dsh-mcp-client';
 
 import { portablePython } from './desktop-python.mjs';
+import { startRuntimeHeartbeat } from './runtime-receipt.mjs';
 import { createConfigApi, registerConfigRoutes } from './config-api.mjs';
 import { createAnnotationApi, registerAnnotationRoutes } from './annotation-api.mjs';
 import { createOriginalsApi, registerOriginalRoutes } from './originals-api.mjs';
@@ -31,8 +32,6 @@ const explicitConfig = typeof process.env.FMAGE_CONFIG === 'string' && process.e
   : '';
 const configPath = explicitConfig || join(dataHome, 'providers.json');
 const configSource = explicitConfig ? 'FMAGE_CONFIG' : 'host-default';
-// Eleven public tools, including Seedream decomposition; diagnostics stay hidden.
-const EXPECTED_TOOL_COUNT = 11;
 
 function fmageLocalRoot() {
   const configured = typeof process.env.FMAGE_LOCAL_ROOT === 'string' ? process.env.FMAGE_LOCAL_ROOT.trim() : '';
@@ -102,7 +101,6 @@ function resolveHostMcpLaunch(buildMeta) {
 export async function apply(ctx) {
   const marker = sourceLayout ? fileURLToPath(packageUrl) : join(root, '.fmage-build.json');
   const buildMeta = JSON.parse(readFileSync(marker, 'utf8'));
-  const { version, sha256 } = buildMeta;
   ctx.skills.registerProvider(control => {
     const changed = () => control.invalidate();
     watchFile(marker, { interval: 1500, persistent: false }, changed);
@@ -148,28 +146,8 @@ export async function apply(ctx) {
   });
   // The private updater alone consumes heartbeat receipts. Never write runtime
   // state into a standalone installation (it may be immutable or shared).
-  if (sourceLayout || buildMeta.distribution === 'npm') {
-    ctx.logger.info(`Fmage ${version}: native skills and MCP tools loaded`);
-    return;
+  if (!sourceLayout && buildMeta.distribution !== 'npm') {
+    startRuntimeHeartbeat(ctx, root, buildMeta);
   }
-  const receipt = join(root, '.fmage-runtime.json');
-  const loadedAt = new Date().toISOString();
-  const skillCount = JSON.parse(readFileSync(join(root, 'catalog.json'), 'utf8')).length;
-  const report = () => {
-    const toolCount = [...ctx.tools.view().visible.keys()].filter(n => n.startsWith('mcp__Fmage__')).length;
-    writeFileSync(receipt + '.tmp', JSON.stringify({ version, sha256, pid: process.pid, loadedAt,
-      heartbeatAt: new Date().toISOString(), skillCount, toolCount, mcpReady: toolCount === EXPECTED_TOOL_COUNT }));
-    renameSync(receipt + '.tmp', receipt);
-  };
-  report();
-  ctx.effect(() => {
-    const timer = setInterval(() => { try { report(); } catch (error) { ctx.logger.warn(`Fmage runtime receipt: ${error.message}`); } }, 5000);
-    timer.unref();
-    return () => {
-      clearInterval(timer);
-      try { if (JSON.parse(readFileSync(receipt, 'utf8')).pid === process.pid) unlinkSync(receipt); }
-      catch (error) { if (error.code !== 'ENOENT') ctx.logger.warn(`Fmage runtime receipt cleanup: ${error.message}`); }
-    };
-  });
-  ctx.logger.info(`Fmage ${version}: ${skillCount} native skills and MCP tools loaded`);
+  ctx.logger.info(`Fmage ${buildMeta.version}: native skills and MCP tools loaded`);
 }

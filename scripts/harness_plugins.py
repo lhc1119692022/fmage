@@ -142,7 +142,7 @@ def payload(*, npm_version: str | None = None) -> dict[str, bytes]:
         "peerDependencies": {"@deepseek-ai/dsh-skill": DEEPSEEK_PEER_VERSIONS, "@deepseek-ai/dsh-mcp-client": DEEPSEEK_PEER_VERSIONS, "@deepseek-ai/cordis": "~4.0.4"},
     }
     files["cordis.patch.yml"] = (ROOT / 'cordis.patch.yml').read_bytes()
-    for name in ("index.mjs", "config-api.mjs", "annotation-api.mjs", "originals-api.mjs", "client.js"):
+    for name in ("index.mjs", "runtime-receipt.mjs", "config-api.mjs", "annotation-api.mjs", "originals-api.mjs", "client.js"):
         files[name] = (ROOT / "adapters/deepseek" / name).read_bytes()
     files["catalog.json"] = json_bytes(CATALOG)
     files["desktop-python.mjs"] = (ROOT / "adapters/deepseek/desktop-python.mjs").read_bytes()
