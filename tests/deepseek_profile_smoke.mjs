@@ -15,7 +15,7 @@ const manifest = JSON.parse(readFileSync(join(installedProfile, 'node_modules/ds
 // Older Electron hosts predate the gate. Where present, exercise the host's
 // actual check without exemptions, including future prereleases and majors.
 if (typeof boot.evaluatePluginCompatibility === 'function') {
-  const peers = ['@deepseek-ai/dsh-skill', '@deepseek-ai/dsh-mcp-client'];
+  const peers = ['@deepseek-ai/dsh-skill', '@deepseek-ai/dsh-mcp-client', '@deepseek-ai/dsh-attachment-local'];
   for (const version of [
     '0.2.0-rc.2', '0.2.0-rc.3', '0.2.0', '0.2.1-alpha.2', '0.2.1-alpha.3',
     '0.2.1-beta.1', '0.2.1', '0.3.0-alpha.1', '1.0.0-beta.1', '1.0.0', '2.0.0',
@@ -91,6 +91,17 @@ try {
   assert(!names.includes('mcp__Fmage__probe_image_generation'));
   assert(!names.includes('mcp__Fmage__trace_image_job_plan'));
   assert(names.includes('mcp__Fmage__regress_image'));
+  if (optionalRow('attachment-local').length) {
+    const { prepareImageFile } = await import(pathToFileURL(require.resolve('@deepseek-ai/dsh-attachment-local')));
+    const { normalizedAttachmentDigest } = await import(pathToFileURL(join(target, 'annotation-api.mjs')));
+    const input = { mediaType: 'image/png', data: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAIklEQVR4nGP8v5SBJMBEmnKGUQ1EASbilCHAqAZiAMmhBAA4UgHEVDiKhAAAAABJRU5ErkJggg==', 'base64') };
+    const imageLimits = { maxImageBytes: 10000, maxImagePixels: 1024, maxImageDimension: 32 };
+    const normalizationPolicy = { maxPixels: 64, maxDimension: 32, maxBytes: 10000 };
+    const { ref } = await prepareImageFile(input, imageLimits, normalizationPolicy);
+    assert.equal(ref.width, 8);
+    assert.equal(`sha256:${await normalizedAttachmentDigest(input, { imageLimits, normalizationPolicy })}`, ref.attachmentId);
+  }
   const receipt = JSON.parse(readFileSync(join(target, '.fmage-runtime.json'), 'utf8'));
   assert.equal(receipt.pid, process.pid);
   assert.equal(receipt.version, manifest.version);

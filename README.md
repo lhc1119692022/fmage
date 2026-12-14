@@ -308,7 +308,7 @@ Nano Banana 3 notes (`gemini-generate-content` `/v1beta` + `image-config`, and `
 - **Native background (`imageConfig.background`)**: Sent for Nano Banana 3 when `background` is supplied (`AUTO`/`OPAQUE`/`TRANSPARENT`; `background="transparent"` + `output_format="jpeg"` maps to `png` with a warning). On Pro / 2 / 2.1, `background` is omitted without failing. On `openai-images`, Nano Banana 3 also allows `background="transparent"` and official 1K–8K dimensions.
 - **Output format (`responseFormat.image.mimeType`)**: On `gemini-generate-content` (`/v1beta`), Nano Banana 3 explicitly sends `generationConfig.responseFormat.image.mimeType` (`IMAGE_PNG` by default so opaque outputs request lossless PNG rather than NB3's default JPEG; `IMAGE_JPEG` when explicitly requested; `webp` is rejected because Gemini supports only PNG and JPEG). Pro / 2 / 2.1 do not inject `responseFormat.image.mimeType`. If a third-party relay strips `responseFormat` and still returns JPEG bytes, Fmage preserves the returned bytes without fake local re-encoding and emits a format-mismatch warning.
 - **Thought-part filtering**: `gemini-generate-content` skips intermediate `part.thought == true` images when extracting outputs.
-- **Hard mask editing (`BASE_IMAGE` + `MASK`)**: Available on `gemini-generate-content` (`/v1beta`, `image-config`) via `edit_image(mask=...)` or the Desktop sidebar's **硬蒙版 (Mask)** mode. Accepts a lossless binary PNG matching the EXIF-oriented first image (white `>127` editable, black `<=127` preserved; inputs above the 2K patch budget are downscaled together automatically). Stratified `SVG_LAYERING` and `UPSCALE` are not wired into `generate_svg` / `edit_image` in this release.
+- **Hard mask editing (`BASE_IMAGE` + `MASK`)**: Available on `gemini-generate-content` (`/v1beta`, `image-config`) via `edit_image(mask=...)` or the Desktop sidebar's **硬蒙版 (Mask)** mode. Accepts a lossless binary PNG matching the EXIF-oriented first image (white `>127` tells the model to edit, black `<=127` to preserve; inputs above the 2K patch budget are downscaled together automatically). Fmage saves the provider's image bytes unchanged, including any edits outside the mask. It does not composite, resize or re-encode the result. Stratified `SVG_LAYERING` and `UPSCALE` are not wired into `generate_svg` / `edit_image` in this release.
 
 Omitted timeout values use runtime defaults. Explicit positive request timeouts override provider
 settings without a minimum floor. Explicit budgets are shared by reference download, submission,
@@ -388,12 +388,17 @@ conversation:
 - An unused layer stops attaching and is deleted after a day; a used one is deleted a day after
   its request. Both the next save and the next `edit_image` sweep expired entries.
 - `edit_image` looks for the newest unused layer drawn on its first input image (by SHA-256, or
-  by a coarse luma fingerprint for a resized copy) and attaches it by itself: `--markup` on a
+  for ordinary marks only, by a coarse luma fingerprint for a resized copy) and attaches it by itself: `--markup` on a
   2.5/2.6 `openai-images` provider, `--mask` (lossless binary PNG hard mask as `BASE_IMAGE` + `MASK`)
   on a `gemini-generate-content` `/v1beta` Nano Banana 3 provider when saved in **硬蒙版 (Mask)** mode,
   or a local composite (`--flatten-markup`) on any other model.
   A layer saved for another picture is left alone, and `annotation_waiting_not_matched` then only
   reports that such a layer exists. A used layer is retired; a failed request leaves it in place.
+- Hard masks are matched **before** any similarity-based original recovery. Desktop computes the
+  normalized attachment digest from the verified upload when the mask is saved. Only the original
+  bytes or that exact Desktop attachment qualify; neither a similar picture nor the same aspect
+  ratio is enough. After changing the selection, choose **完成** and then **保存**. Clearing the
+  selection and saving withdraws the pending mask. Re-uploading the same image starts a new task.
 - Having no layer is not an error: a swapped flatten, a comments-only save, and an edit after the
   layer was used all run without one.
 - Comments are inserted into the composer as ordinary prose in the shape the user would type,

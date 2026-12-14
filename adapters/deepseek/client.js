@@ -320,8 +320,10 @@ window.__ModuleLoader__.load({
       annCommentHint: '点击图像以添加评论',
       annDropHere: '松开即在此打开', annDropUnsupported: '拖入的内容不是输入框里的图片。',
       annMustBeFirst: '标记层只能作用于第一张输入图；这张是第 {n} 张。换成第一张，或改用合成。',
-      annMaskMustBeFirst: '硬蒙版只能作用于第一张输入图；这张是第 {n} 张。换成第一张，或改用合成。',
+      annMaskMustBeFirst: '硬蒙版只能作用于第一张输入图。请把第 {n} 张图移到首位后再保存蒙版。',
       annMaskEmpty: '硬蒙版里没有可编辑区域；请先用画笔、方框或椭圆涂选要修改的范围。',
+      annMaskBindFailed: '无法核对首图，请等上传完成后重新保存蒙版。',
+      annMaskStale: '未保存 · 仍将发送旧蒙版',
       annExported: '已保存，评论已插入输入框。', annExportedCopy: '已保存，评论已复制。',
       annExportedSilent: '已保存',
       annPending: '已保存（{mode}）· 待发送', annPendingHint: '下一次编辑这张图的生图请求会带上它',
@@ -333,7 +335,7 @@ window.__ModuleLoader__.load({
       annRecentExpired: '上一次标注已失效，没有被使用',
       annModeMarkup: '分层', annModeMask: '硬蒙版', annModeFlatten: '合成',
       annModeMarkupHint: '把透明标注层作为 markup 单独发送；原图不变，标记由模型抹除。',
-      annModeMaskHint: '仅 Nano Banana 3（gemini-generate-content）支持独立硬蒙版选区（半透明高亮区域可编辑，其余区域锁定保留）。',
+      annModeMaskHint: '将高亮选区作为硬蒙版发送给 Nano Banana 3（gemini-generate-content）。由模型处理选区，插件原样保存回图。',
       annModeFlattenHint: '保存时用合成图替换输入框里的原图，发送前可恢复；标记可能残留在结果里。',
       annModeUnsupported: '当前模型不支持独立分层标注，仅可使用合成标注。',
       annModeSeedream: 'Seedream 仅使用合成标记，支持画笔、方框和文字；不发送独立 markup，也不改写提示词。',
@@ -433,11 +435,13 @@ window.__ModuleLoader__.load({
       annNeedsComposerImage: 'Annotations only apply to an image in the composer.',
       annSourceGone: 'That image left the composer; pick it again.',
       annMustBeFirst: 'The markup layer applies only to the first input image; this is image {n}. Use the first one, or flatten instead.',
-      annMaskMustBeFirst: 'The hard mask applies only to the first input image; this is image {n}. Use the first one, or flatten instead.',
+      annMaskMustBeFirst: 'The hard mask applies only to the first input image. Move image {n} to the first position before saving the mask.',
       annMaskEmpty: 'The hard mask has no editable area yet; paint or box the region to edit first.',
+      annMaskBindFailed: 'Cannot verify Image 1. Wait for the upload to finish and save the mask again.',
+      annMaskStale: 'Unsaved · previous mask still pending',
       annModeMarkup: 'Layer', annModeMask: 'Mask', annModeFlatten: 'Flatten',
       annModeMarkupHint: 'Send the transparent layer as markup; the target image stays untouched and the model removes the marks.',
-      annModeMaskHint: 'Hard mask selection for Nano Banana 3 (gemini-generate-content): highlighted area is editable, everything else stays locked.',
+      annModeMaskHint: 'Send the highlighted selection to Nano Banana 3 (gemini-generate-content) as a hard mask. The model handles masking; Fmage saves its output unchanged.',
       annModeFlattenHint: 'Saving swaps the composer image for a copy with the marks burned in; you can undo it before sending. The marks may survive into the result.',
       annModeUnsupported: 'This model does not support independent markup layers; only flatten is available.',
       annModeSeedream: 'Seedream uses flattened pen, box, and text marks only; no independent markup or prompt rewriting.',
@@ -1605,45 +1609,16 @@ window.__ModuleLoader__.load({
       }
     }
 
-    // Runs from the first save on, whether or not the panel is open.
-    let annWatching = false;
-    const annSeen = new Set();
-    function watchUploads() {
-      if (annWatching || typeof MutationObserver !== 'function') return;
-      annWatching = true;
-      let frame = 0;
-      const check = () => {
-        frame = 0;
-        if (!document.querySelector('[data-composer-card]')) return;
-        const live = new Set(composerImages().map(item => item.url));
-        let changed = false;
-        for (const [url, saved] of Array.from(annSaved)) {
-          if (live.has(url)) continue;
-          annSaved.delete(url);
-          annRecent.unshift({ ...saved, status: 'waiting' });
-          changed = true;
-        }
-        annRecent.splice(5);
-        for (const url of live) {
-          if (annSeen.has(url)) continue;
-          annSeen.add(url);
-          if (!annRecent.some(item => item.status === 'waiting' && item.sha256)) continue;
-          void fileSha256(url).then(async sha256 => {
-            const hits = annRecent.filter(item => item.status === 'waiting' && item.sha256 && item.sha256 === sha256);
-            if (!hits.length) return;
-            const keep = composerImages().map(item => item.url);
-            await request(ANN_ROUTE, { method: 'POST', body: JSON.stringify({ action: 'release', sha256, keep }) });
-            hits.forEach(item => { item.status = 'released'; });
-            annNotify();
-          }).catch(() => { /* the TTL still retires it */ });
-        }
-        for (const url of Array.from(annSeen)) if (!live.has(url)) annSeen.delete(url);
-        if (changed) annNotify();
-      };
-      const schedule = () => { if (!frame) frame = window.requestAnimationFrame(check); };
-      new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
-      window.addEventListener('focus', schedule);
-      check();
+    function trackDepartedUploads(live) {
+      let changed = false;
+      for (const [url, saved] of annSaved) {
+        if (live.has(url)) continue;
+        annSaved.delete(url);
+        annRecent.unshift({ ...saved, status: 'waiting' });
+        changed = true;
+      }
+      annRecent.splice(5);
+      if (changed) annNotify();
     }
 
     // The conversation keeps a normalized copy of each attached picture (at
@@ -1655,7 +1630,6 @@ window.__ModuleLoader__.load({
     const ORIG_ROUTE = 'api/fmage.original';
     const ORIG_MAX_BYTES = 64 * 1024 * 1024;
     const origSeen = new Set();
-    const origDone = new Set();
     let origQueue = Promise.resolve();
 
     function hexDigest(buffer) {
@@ -1667,11 +1641,24 @@ window.__ModuleLoader__.load({
       const blob = await (await fetch(url)).blob();
       if (!blob.size || blob.size > ORIG_MAX_BYTES) return;
       const sha256 = hexDigest(await window.crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
-      if (origDone.has(sha256)) return;
+      // A new upload must not inherit an unsent mask, even after a reload
+      // when annRecent is empty. Never release the current upload's save.
+      const keep = composerImages().map(item => item.url);
+      if (keep.includes(url)) {
+        const hits = annRecent.filter(item => item.status === 'waiting' && item.sha256 === sha256);
+        try {
+          const released = await request(ANN_ROUTE, { method: 'POST',
+            body: JSON.stringify({ action: 'release', sha256, keep, masksOnly: !hits.length }) });
+          if (released.released && hits.length) {
+            hits.forEach(item => { item.status = 'released'; });
+            annNotify();
+          }
+        } catch { /* allow the original upload even if cleanup fails */ }
+      }
       const known = await fetch(`${ORIG_ROUTE}?sha256=${sha256}`, { cache: 'no-store' });
       if (known.ok) {
         const state = await known.json();
-        if (state && (state.status === 'ready' || state.status === 'uploading')) { origDone.add(sha256); return; }
+        if (state && (state.status === 'ready' || state.status === 'uploading')) return;
       }
       const image = await loadImageElement(url);
       const width = image.naturalWidth;
@@ -1679,10 +1666,9 @@ window.__ModuleLoader__.load({
       const grid = annFingerprint(image);
       if (!width || !height || !grid) return;
       const query = new URLSearchParams({ sha256, width: String(width), height: String(height), fingerprint: grid.join(',') });
-      const response = await fetch(`${ORIG_ROUTE}?${query}`, {
+      await fetch(`${ORIG_ROUTE}?${query}`, {
         method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/octet-stream' }, body: blob,
       });
-      if (response.ok) origDone.add(sha256);
     }
 
     /** Uploads each new composer picture once, one at a time. Returns the stop function. */
@@ -1691,7 +1677,9 @@ window.__ModuleLoader__.load({
       let frame = 0;
       const check = () => {
         frame = 0;
+        if (!document.querySelector('[data-composer-card]')) return;
         const live = new Set(composerImages().map(item => item.url));
+        trackDepartedUploads(live);
         for (const url of live) {
           if (origSeen.has(url)) continue;
           origSeen.add(url);
@@ -1702,9 +1690,11 @@ window.__ModuleLoader__.load({
       const schedule = () => { if (!frame) frame = window.requestAnimationFrame(check); };
       const observer = new MutationObserver(schedule);
       observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+      window.addEventListener('focus', schedule);
       check();
       return () => {
         observer.disconnect();
+        window.removeEventListener('focus', schedule);
         if (frame) window.cancelAnimationFrame(frame);
       };
     }
@@ -3075,13 +3065,14 @@ window.__ModuleLoader__.load({
         const marked = exportMask
           ? true
           : shapes.some(shape => shape.type !== 'erase');
-        if (marked && (effectiveMode === 'markup' || effectiveMode === 'mask') && source.draftIndex !== 0) {
-          notify(t(effectiveMode === 'mask' ? 'annMaskMustBeFirst' : 'annMustBeFirst', { n: String(source.draftIndex + 1) }), true);
-          return;
-        }
-        if (!composerImages().some(item => item.url === source.url)) {
+        const liveIndex = composerImages().findIndex(item => item.url === source.url);
+        if (liveIndex < 0) {
           notify(t('annSourceGone'), true);
           setSource(null);
+          return;
+        }
+        if (marked && (effectiveMode === 'markup' || effectiveMode === 'mask') && liveIndex !== 0) {
+          notify(t(effectiveMode === 'mask' ? 'annMaskMustBeFirst' : 'annMustBeFirst', { n: String(liveIndex + 1) }), true);
           return;
         }
         // A comment still open in its editor counts: commit it and export it.
@@ -3095,11 +3086,20 @@ window.__ModuleLoader__.load({
           commitComment();
         }
         const kept = normalizedComments(list);
-        if (!marked && !kept.length) { notify(t('annNothing'), true); return; }
+        if (!marked && !kept.length) {
+          if (annSaved.get(source.url)?.mode === 'mask') await withdrawSave();
+          else notify(t('annNothing'), true);
+          return;
+        }
         setBusy(true);
         notify('');
         try {
-          if (!marked) {
+          const built = exportMask ? buildBinaryMaskCanvas(source.width, source.height, maskShapes) : null;
+          if (built && !built.hasEditable && annSaved.get(source.url)?.mode !== 'mask') {
+            notify(t('annMaskEmpty'), true);
+            return;
+          }
+          if (!marked || (built && !built.hasEditable)) {
             // Comments only: no layer file. A layer saved earlier for this
             // upload would still ride the next edit, so withdraw it.
             const earlier = annSaved.get(source.url);
@@ -3108,7 +3108,8 @@ window.__ModuleLoader__.load({
               annSaved.delete(source.url);
               annNotify();
             }
-            await deliverComments(kept);
+            if (kept.length) await deliverComments(kept);
+            else notify(t('annWithdrawn'));
             return;
           }
           let keys = ANN_SAVED_KEYS;
@@ -3138,15 +3139,8 @@ window.__ModuleLoader__.load({
             // Could not swap: the edit flattens the saved layer instead.
             keys = ['annFallback', 'annFallbackCopy', 'annFallbackSilent'];
           }
-          let layer;
-          if (effectiveMode === 'mask') {
-            const built = buildBinaryMaskCanvas(source.width, source.height, maskShapes);
-            if (!built.hasEditable) {
-              notify(t('annMaskEmpty'), true);
-              return;
-            }
-            layer = built.canvas;
-          } else {
+          let layer = built?.canvas;
+          if (!layer) {
             layer = document.createElement('canvas');
             layer.width = source.width;
             layer.height = source.height;
@@ -3156,8 +3150,12 @@ window.__ModuleLoader__.load({
           // Bind the layer to this picture so it only goes with an edit of it.
           const [sha256, fingerprint] = await Promise.all([
             fileSha256(source.url),
-            loadImageElement(source.url).then(annFingerprint, () => null),
+            exportMask ? null : loadImageElement(source.url).then(annFingerprint, () => null),
           ]);
+          if (exportMask) {
+            await origQueue;
+            if (!sha256 || composerImages()[0]?.url !== source.url) { notify(t('annMaskBindFailed'), true); return; }
+          }
           const saved = await request(ANN_ROUTE, {
             method: 'POST',
             body: JSON.stringify({
@@ -3168,11 +3166,11 @@ window.__ModuleLoader__.load({
           annSaved.set(source.url, {
             id: saved.id, mode: effectiveMode, sha256, savedAt: Date.now(), shapes, maskShapes, signature: JSON.stringify(kept),
           });
-          watchUploads();
           annNotify();
           await deliverComments(kept, keys);
         } catch (failure) {
-          notify(`${t('annFailed')}: ${failure && failure.message ? failure.message : ''}`, true);
+          notify(exportMask && failure?.status === 409 ? t('annMaskBindFailed')
+            : `${t('annFailed')}: ${failure && failure.message ? failure.message : ''}`, true);
         } finally {
           setBusy(false);
         }
@@ -3210,7 +3208,7 @@ window.__ModuleLoader__.load({
         ? h('div', { className: `fmg-ann-status${savedStale ? ' is-stale' : savedEntry.mode === 'mask' ? ' is-mask' : ''}`, role: 'status', onPointerDown: event => { event.stopPropagation(); } },
           h('span', { className: 'fmg-ann-status-dot', 'aria-hidden': true }),
           h('span', { className: 'fmg-ann-status-text', title: savedStale ? t('annPendingStaleHint') : t('annPendingHint') },
-            savedStale ? t('annPendingStale') : t('annPending', { mode: modeName(savedEntry.mode) })),
+            savedStale ? t(savedEntry.mode === 'mask' ? 'annMaskStale' : 'annPendingStale') : t('annPending', { mode: modeName(savedEntry.mode) })),
           h('button', { type: 'button', disabled: busy, onClick: () => { void withdrawSave(); } }, t('annWithdraw')))
         : null;
       const swappedEntry = source ? annReplaced.get(source.url) : null;

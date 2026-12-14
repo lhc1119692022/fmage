@@ -10,7 +10,7 @@ import * as mcpClient from '@deepseek-ai/dsh-mcp-client';
 import { portablePython } from './desktop-python.mjs';
 import { startRuntimeHeartbeat } from './runtime-receipt.mjs';
 import { createConfigApi, registerConfigRoutes } from './config-api.mjs';
-import { createAnnotationApi, registerAnnotationRoutes } from './annotation-api.mjs';
+import { createAnnotationApi, normalizedAttachmentDigest, registerAnnotationRoutes } from './annotation-api.mjs';
 import { createOriginalsApi, registerOriginalRoutes } from './originals-api.mjs';
 
 export const name = 'fmage';
@@ -141,8 +141,17 @@ export async function apply(ctx) {
   // Settings page routes; optional so a Host without the Web/Desktop carrier still loads skills and tools.
   ctx.inject(['connection'], scope => {
     registerConfigRoutes(scope, createConfigApi(configPath, { source: configSource }));
-    registerAnnotationRoutes(scope, createAnnotationApi(dataHome));
-    registerOriginalRoutes(scope, createOriginalsApi(dataHome));
+    const originals = createOriginalsApi(dataHome, { configPath });
+    registerOriginalRoutes(scope, originals);
+    registerAnnotationRoutes(scope, createAnnotationApi(dataHome, {
+      configPath,
+      async attachmentDigest(sha256) {
+        const store = scope.get('attachments');
+        if (!store?.normalizationPolicy) return sha256;
+        const input = await originals.maskSource(sha256);
+        return input && normalizedAttachmentDigest(input, store);
+      },
+    }));
   });
   // The private updater alone consumes heartbeat receipts. Never write runtime
   // state into a standalone installation (it may be immutable or shared).

@@ -59,6 +59,9 @@ test('an upload is stored under its digest with its picture binding', async t =>
   assert.equal(meta.file, 'original.png');
   assert.deepEqual(await readdir(directory), ['meta.json', 'original.png'], 'no partial file is left behind');
   assert.equal((await api.status(query(bytes))).status, 'ready');
+  assert.deepEqual(await api.maskSource(sha(bytes)), { data: bytes, mediaType: 'image/png' });
+  await writeFile(join(directory, 'original.png'), imageBytes(4096, 2));
+  assert.equal(await api.maskSource(sha(bytes)), null, 'a corrupted original cannot authorize a mask');
 });
 
 test('a second upload of the same picture keeps the first copy', async t => {

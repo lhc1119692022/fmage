@@ -255,8 +255,7 @@ async function receive(body, path) {
   return { bytes, head, sha256: hash.digest('hex') };
 }
 
-export function createOriginalsApi(root, { temp } = {}) {
-  const configPath = join(root, 'providers.json');
+export function createOriginalsApi(root, { temp, configPath = join(root, 'providers.json') } = {}) {
   const directories = () => originalDirectories(configPath, temp);
 
   /** The stored entry for a digest, or null. */
@@ -295,6 +294,17 @@ export function createOriginalsApi(root, { temp } = {}) {
   return {
     directories,
     status,
+
+    /** Use the upload itself, not a visual match, to derive a mask's attachment identity. */
+    async maskSource(digest) {
+      const sha256 = sha256Of(digest);
+      const entry = await find(sha256);
+      if (entry?.meta.status !== 'ready') return null;
+      const { target, meta } = entry;
+      const data = await readFile(join(target, meta.file));
+      if (createHash('sha256').update(data).digest('hex') !== sha256) return null;
+      return { data, mediaType: `image/${meta.format}` };
+    },
 
     /** Store the bytes of one picture under its SHA-256. */
     async upload(query, body, declaredLength) {

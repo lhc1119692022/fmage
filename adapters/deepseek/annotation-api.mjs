@@ -6,9 +6,9 @@
 // nothing has to be pasted into the conversation. That is why the directory is
 // a cache: every entry is disposable, and an unused one expires.
 //
-// A layer is bound to its picture by `sha256` (the bytes the sidebar read) and
-// `fingerprint` (a 16x16 luma grid, see scripts/image_fingerprint.py), and to
-// the composer upload it came from by `upload` (that upload's object URL).
+// A hard mask binds to the exact original and normalized attachment digests.
+// Only ordinary marks can fall back to the 16x16 luma fingerprint. `upload`
+// identifies the composer upload (its object URL) for replacement and release.
 //
 // Location, resolved the same way by mcp/server.mjs:
 //   1. <cache_dir>/annotations/   when providers.json sets a usable cache_dir
@@ -19,7 +19,7 @@
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 export const ANNOTATION_ROUTE = '/api/fmage.annotation';
 export const ANNOTATION_DIR_NAME = 'annotations';
@@ -30,8 +30,7 @@ const MAX_REQUEST_BYTES = 40 * 1024 * 1024;
 const META_NAME = 'meta.json';
 const LAYER_NAME = 'layer.png';
 // A layer waits a day for its edit, so a slow upload, a long prompt or a
-// break does not lose the marks. It binds to its picture by sha256 and
-// fingerprint, so a waiting layer cannot attach itself to another picture.
+// break does not lose the marks.
 export const UNUSED_TTL_MS = 24 * 60 * 60 * 1000;
 // A used layer stays a day so the run that sent it can still be inspected.
 export const USED_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -119,6 +118,13 @@ const FINGERPRINT_CELLS = 16 * 16;
 function sha256Of(value) {
   const digest = typeof value === 'string' ? value.trim().toLowerCase() : '';
   return SHA256_PATTERN.test(digest) ? digest : null;
+}
+
+/** Calculate the Desktop object ID without persisting an unsent draft. */
+export async function normalizedAttachmentDigest(input, store) {
+  const { prepareImageFile } = await import('@deepseek-ai/dsh-attachment-local');
+  const { ref } = await prepareImageFile(input, store.imageLimits, store.normalizationPolicy);
+  return sha256Of(ref.attachmentId.replace(/^sha256:/, ''));
 }
 
 function fingerprintOf(value) {
@@ -263,8 +269,7 @@ async function retireUnused(directories, matches) {
  * Only the marks are written. The image being annotated stays the one the user
  * attached, so there is no second copy to drift from it.
  */
-export function createAnnotationApi(root, { temp } = {}) {
-  const configPath = join(root, 'providers.json');
+export function createAnnotationApi(root, { temp, configPath = join(root, 'providers.json'), attachmentDigest } = {}) {
   const directories = () => annotationDirectories(configPath, temp);
 
   return {
@@ -288,6 +293,19 @@ export function createAnnotationApi(root, { temp } = {}) {
       }
       const meta = metaOf(body);
       const layer = decodePng(body.layer, 'layer');
+      if (meta.mode === 'mask') {
+        if (!meta.sha256) throw new AnnotationError('A hard mask requires the SHA-256 of Image 1.');
+        meta.version = 3;
+        meta.maskSha256 = createHash('sha256').update(layer).digest('hex');
+        if (attachmentDigest) {
+          try {
+            meta.attachmentSha256 = sha256Of(await attachmentDigest(meta.sha256));
+          } catch { /* no unverified binding on upload or normalization failure */ }
+          if (!meta.attachmentSha256) {
+            throw new AnnotationError('Cannot verify Image 1. Wait for the upload to finish and save the mask again.', 409);
+          }
+        }
+      }
 
       const id = randomBytes(8).toString('hex');
       const record = { ...meta, id, createdAt: new Date().toISOString(), consumedAt: null };
@@ -334,7 +352,7 @@ export function createAnnotationApi(root, { temp } = {}) {
       if (!sha256) throw new AnnotationError('sha256 must be a hex SHA-256 digest.');
       const keep = new Set(Array.isArray(body?.keep) ? body.keep.filter(item => typeof item === 'string') : []);
       const released = await retireUnused(await directories(), entry => (
-        entry.meta?.sha256 === sha256 && !keep.has(entry.meta?.upload)));
+        (!body.masksOnly || entry.meta?.mode === 'mask') && entry.meta?.sha256 === sha256 && !keep.has(entry.meta?.upload)));
       return { released };
     },
   };

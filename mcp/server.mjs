@@ -168,9 +168,8 @@ const ANNOTATION_DIR_NAME = "annotations";
 const ANNOTATION_TTL_MS = 24 * 60 * 60 * 1000;
 const ANNOTATION_USED_RETENTION_MS = 24 * 60 * 60 * 1000;
 const ANNOTATION_ID_PATTERN = /^[a-z0-9]{8,40}$/;
-// A layer binds to the picture it was drawn on: by the SHA-256 of the file the
-// sidebar read, else by a coarse luma grid (scripts/image_fingerprint.py) when
-// the conversation hands the edit a resized or re-encoded copy.
+// Ordinary marks can use a luma grid to recognize a resized or re-encoded
+// copy. A hard mask must never be selected by this heuristic.
 const ANNOTATION_FINGERPRINT_SCRIPT = join(PLUGIN_ROOT, "scripts", "image_fingerprint.py");
 // Mean absolute luma difference per cell. A host-resized copy measures under
 // 1 and the browser's grid matches PIL's within 0.5; distinct photos measure 20+.
@@ -644,7 +643,7 @@ function shouldExposeWarnings(result, { verbose = false } = {}) {
   if (warnings.some((warning) => /requested\s+\d+x\d+|dimensions|size/i.test(warning))) {
     return true;
   }
-  if (warnings.some((warning) => /responseFormat\.image\.mimeType|IMAGE_PNG is unavailable/i.test(warning))) {
+  if (warnings.some((warning) => /responseFormat\.image\.mimeType|IMAGE_PNG is unavailable|hard mask/i.test(warning))) {
     return true;
   }
   if (warnings.some((warning) => /^Midjourney expected \d+ single images/u.test(warning))) return true;
@@ -1928,20 +1927,26 @@ function fingerprintDistance(left, right) {
   return total / left.length;
 }
 
-/**
- * The newest waiting layer drawn on `firstImage`, the edit's first input.
- *
- * A layer saved for another picture is left alone, so it can neither attach
- * itself to an unrelated edit nor fail one. The sidebar records the SHA-256 of
- * the file it read, which is also the file the conversation hands over when the
- * host stores the upload as is; a resized or re-encoded copy is recognized by
- * its luma grid. Layers from builds that recorded neither attach when their
- * canvas has the image's shape, as before.
- *
- * @returns {Promise<object|null>} the layer to use, or null.
- */
-async function pendingAnnotation(firstImage) {
-  const waiting = waitingAnnotations();
+/** Check the actual first input BEFORE any similarity-based original swap. */
+async function pendingHardMask(firstImage, waiting) {
+  const masks = waiting.filter(({ meta }) => meta.mode === "mask" && ORIGINAL_SHA256_PATTERN.test(meta.sha256));
+  const path = masks.length && localImageFile(firstImage);
+  if (!path) return null;
+  const sha256 = createHash("sha256").update(await readFile(path)).digest("hex");
+  const hostCopy = HOST_ATTACHMENT_PATTERN.test(resolve(path));
+  const matches = masks.filter(({ meta }) => meta.sha256 === sha256 || (hostCopy && meta.attachmentSha256 === sha256));
+  if (!matches.length) return null;
+  const { directory, layer, meta } = matches[0];
+  if (matches.some(entry => entry.meta.sha256 !== meta.sha256)) {
+    throw new Error("Multiple originals match this attachment. Re-upload Image 1 and save its hard mask again.");
+  }
+  return { mode: "mask", directory, layer, sha256: meta.sha256, maskSha256: meta.maskSha256,
+    restore: meta.sha256 !== sha256 };
+}
+
+/** Ordinary marks retain their legacy resized-copy and shape fallback. */
+async function pendingAnnotation(firstImage, entries) {
+  const waiting = entries.filter(entry => entry.meta.mode !== "mask");
   const path = waiting.length ? localImageFile(firstImage) : null;
   if (!path) return null;
   const toMatch = entry => ({ directory: entry.directory, createdAt: entry.createdAt, layer: entry.layer, mode: entry.meta.mode });
@@ -2078,22 +2083,47 @@ async function touchOriginal(directory) {
 /**
  * Swap each host-normalized copy among the edit's local inputs for the
  * original the composer uploaded, written into `tempDir`. Anything that is not
- * a recognized copy stays as it is, and any failure keeps the copy: this can
- * only make a request better, never fail one.
+ * a recognized copy stays as it is. Ordinary edits can keep the copy on
+ * failure; a verified hard mask cannot fall back to a different canvas.
  *
  * @returns {Promise<{images: string[], restored: object[]}>}
  */
-async function restoreOriginalInputs(images, tempDir) {
+async function restoreOriginalInputs(images, tempDir, { hardMask, explicitMask } = {}) {
   const restored = [];
   const output = [...images];
   let entries = null;
   let deadline = null;
   for (let index = 0; index < output.length; index += 1) {
+    // A mask belongs to one coordinate system. Never substitute a visually
+    // similar file, even if it passes the ordinary block comparison. For a
+    // normalized attachment use the exact upload, before lossy conversions or
+    // pixel limits. The transport verifies its digest again on the same read.
+    if (index === 0 && (hardMask || explicitMask)) {
+      if (hardMask?.restore) {
+        entries ??= storedOriginals();
+        const original = entries.find(({ meta }) => meta.sha256 === hardMask.sha256 && meta.status === "ready");
+        if (!original || !nonEmptyString(original.meta.file)) {
+          throw new Error("The hard mask's original is unavailable. Re-upload Image 1 and save the mask again.");
+        }
+        const { directory, meta } = original;
+        const copy = await imageFingerprint(output[0]);
+        output[0] = join(directory, meta.file);
+        await touchOriginal(directory);
+        restored.push({ image: 1, width: meta.width, height: meta.height, bytes: meta.bytes,
+          original_width: meta.width, original_height: meta.height, original_bytes: meta.bytes,
+          copy_width: copy?.width, copy_height: copy?.height, copy_bytes: statSync(images[0]).size,
+          notes: ["hard_mask_exact_attachment"] });
+      }
+      continue;
+    }
     try {
       const path = localImageFile(output[index]);
       if (!path || !HOST_ATTACHMENT_PATTERN.test(resolve(path))) continue;
       entries ??= storedOriginals();
       if (!entries.length) break;
+      // The attachment store names objects by content. Do not replace a
+      // byte-identical upload with a different but visually close candidate.
+      if (entries.some(({ meta }) => meta.sha256 === basename(path))) continue;
       const copy = await imageFingerprint(path);
       if (!copy) continue;
       let plausible = plausibleOriginals(entries, copy);
@@ -2199,14 +2229,13 @@ function enforceMaskPolicy(args = {}, provider) {
   if (!bananaModelCapability(provider)?.supports_hard_mask) {
     throw new Error(
       `Hard mask editing (mask) requires Nano Banana 3 (gemini-nano-banana-3); provider "${provider.name}" ` +
-        `uses "${provider.model}". Switch models, or send flattened annotations instead.`,
+        `uses "${provider.model}". Switch to a model that supports hard masks.`,
     );
   }
   if (Number.isInteger(args.primary_image_index) && args.primary_image_index !== 0) {
     throw new Error(
       `Hard mask editing (mask) applies only to the first input image, but primary_image_index is ` +
-        `${args.primary_image_index}. Move the masked image to the first position, or flatten the ` +
-        "annotations into that image instead.",
+        `${args.primary_image_index}. Move the masked image to the first position and use primary_image_index 0.`,
     );
   }
 }
@@ -3492,6 +3521,9 @@ async function submitBatchJobs(command, args, jobs, legacyPrompt = null) {
     }
     return jobArgs;
   });
+  // All jobs belong to one message. A completed sibling must not consume
+  // the selection out from under a later job on the same first image.
+  const sidebarLayers = command === "edit" && SIDEBAR_ENABLED ? waitingAnnotations() : null;
   // Resolved here, while the Codex call is still unanswered; a refusal stops
   // the whole batch before any job reaches a provider.
   let jobMarks = null;
@@ -3604,7 +3636,7 @@ async function submitBatchJobs(command, args, jobs, legacyPrompt = null) {
             _pending_slow_interval: PENDING_POLL_SLOW_INTERVAL_SECONDS,
             output_timestamp: outputTimestamp,
             output_sequence: index + 1,
-          }, provider);
+          }, provider, sidebarLayers);
           const jobFinishedAt = isoNow();
           result.job_index = index + 1;
           result.timing = {
@@ -3737,7 +3769,7 @@ async function submitBatchJobs(command, args, jobs, legacyPrompt = null) {
   });
 }
 
-async function runSingleImageCommand(command, args, resolvedProvider = null) {
+async function runSingleImageCommand(command, args, resolvedProvider = null, sidebarLayers = null) {
   args = imageEntryArguments(args);
   if (command !== "decompose" && !nonEmptyString(args.prompt)) throw new Error("The prompt argument must contain one complete image prompt.");
 
@@ -3749,16 +3781,19 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
   const prompt = provider.transport === TRANSPORT_MIDJOURNEY ? args.prompt : nonEmptyString(args.prompt) ?? "";
   const tempDir = await mkdtemp(join(tmpdir(), "fmage-"));
   try {
-    // The conversation hands over a normalized copy of each attachment; the
-    // original the composer uploaded goes instead, before the annotation lookup
-    // so a layer bound to the original's bytes matches exactly.
+    const sidebarEdit = SIDEBAR_ENABLED && command === "edit";
+    const waiting = sidebarEdit && !nonEmptyString(args.markup) && !nonEmptyString(args.mask)
+      ? sidebarLayers ?? waitingAnnotations() : [];
+    const hardMask = waiting.length ? await pendingHardMask(imageInputPaths(args.images)[0], waiting) : null;
     let originalsRestored = [];
-    if (SIDEBAR_ENABLED && command === "edit" && (
+    if (sidebarEdit && (
       isOpenAiCompatibleImageProvider(provider)
       || isSeedreamProvider(provider)
       || isHardMaskCapableProvider(provider)
     )) {
-      const restoredInputs = await restoreOriginalInputs(imageInputPaths(args.images), tempDir);
+      const restoredInputs = await restoreOriginalInputs(imageInputPaths(args.images), tempDir, {
+        hardMask, explicitMask: nonEmptyString(args.mask),
+      });
       if (restoredInputs.restored.length) {
         args = { ...args, images: restoredInputs.images };
         originalsRestored = restoredInputs.restored;
@@ -3771,8 +3806,8 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
     let annotationWarning = null;
     if (command === "edit" && !nonEmptyString(args.markup) && !nonEmptyString(args.mask)) {
       if (SIDEBAR_ENABLED) {
-        annotationWaiting = waitingAnnotations().length > 0;
-        annotation = await pendingAnnotation(imageInputPaths(args.images)[0]);
+        annotationWaiting = waiting.length > 0;
+        annotation = hardMask ?? await pendingAnnotation(imageInputPaths(args.images)[0], waiting);
       } else if (CODEX_SESSIONS) {
         ({ annotation, warning: annotationWarning } = args._codex_marks
           ?? await codexAnnotation([{ images: imageInputPaths(args.images), prompt: args.prompt }], provider, tempDir));
@@ -3787,7 +3822,7 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
             throw new Error(
               `An annotation mask is waiting, but provider "${provider.name}" uses "${provider.model}" on ` +
                 `"${provider.transport}", which cannot take a hard mask. Switch to a gemini-generate-content ` +
-                'provider on gemini-nano-banana-3 (/v1beta), or re-save the annotation as "flatten".',
+                "provider on gemini-nano-banana-3 (/v1beta, image-config).",
             );
           }
         } else if (provider.transport === TRANSPORT_OPENAI_IMAGES && isMarkupCapableModel(provider.model)) {
@@ -3839,6 +3874,7 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
         PYTHONUTF8: "1",
         PYTHONIOENCODING: "utf-8",
         ...(provider.apiKey ? { FMAGE_ACTIVE_API_KEY: provider.apiKey } : {}),
+        ...(hardMask ? { FMAGE_MASK_BASE_SHA256: hardMask.sha256, FMAGE_MASK_SHA256: hardMask.maskSha256 || "" } : {}),
       };
       if (!args.dry_run) {
         Object.assign(helperEnvironment, {
@@ -3917,7 +3953,13 @@ async function runSingleImageCommand(command, args, resolvedProvider = null) {
       }
       // A layer was waiting but belongs to another picture: status only, so a
       // user who expected the marks can see why they were not sent.
-      if (annotation === null && annotationWaiting) enriched.annotation_waiting_not_matched = true;
+      if (annotation === null && annotationWaiting) {
+        enriched.annotation_waiting_not_matched = true;
+        if (waiting.some(({ meta }) => meta.mode === "mask")) {
+          enriched.warnings = [...normalizedStringArray(enriched.warnings),
+            "No hard mask applied: the waiting mask did not match Image 1 exactly. To mask this image, save its selection again."];
+        }
+      }
       if (originalsRestored.length) enriched.original_restored = originalsRestored;
       return publishResultImages(enriched, args, provider);
     } catch (error) {
@@ -4523,10 +4565,10 @@ function toolDefinitions() {
           mask: {
             type: "string",
             description:
-              "Optional local path to a lossless binary PNG hard mask (white >127 editable, black <=127 preserved) " +
+              "Optional local path to a lossless binary PNG hard mask (white >127 edit, black <=127 preserve) " +
               "for Nano Banana 3 on gemini-generate-content (/v1beta, image-config). Applies only to the first input " +
-              "image (primary_image_index 0) and must match its EXIF-oriented dimensions. Leave unset when a mask " +
-              "saved from the Fmage sidebar is waiting, as it attaches automatically.",
+              "image (primary_image_index 0) and must match its EXIF-oriented dimensions. Leave unset for a saved " +
+              "sidebar mask; it attaches only to an exact match. The model handles masking; its output is saved unchanged.",
           },
           ...(SIDEBAR_ENABLED
             ? {
@@ -4700,7 +4742,7 @@ function resultText(result, options = {}) {
   if (result.annotation_applied === "markup") {
     lines.push("Annotation: the markup layer was sent with Image 1 as the markup field.");
   } else if (result.annotation_applied === "mask") {
-    lines.push("Annotation: the binary hard mask was sent with Image 1 as BASE_IMAGE + MASK.");
+    lines.push(`Annotation: the binary hard mask ${result.dry_run ? "is ready" : "was sent"} with Image 1 as BASE_IMAGE + MASK.`);
   } else if (result.annotation_applied === "flatten") {
     lines.push(
       "Annotation: the marks were composited into the copy of Image 1 sent to the provider; the attachment itself is unchanged.",

@@ -183,19 +183,46 @@ class OriginalSwapTests(unittest.TestCase):
         drawn_on = session.data_home / "drawn-nb3.png"
         source.save(drawn_on)
         self.store_original(session, source)
-        layer = session.add_layer("mask", (2400, 1600), binding=binding_of(drawn_on))
+        copy = self.attachment(session, source)
+        # Desktop derives this digest when saving a mask, before a request.
+        binding = {**binding_of(drawn_on), "attachmentSha256": copy.name, "version": 3}
+        layer = session.add_layer("mask", (2400, 1600), binding=binding)
         # Write an actual monochrome hard mask with a white editable patch.
         mask_img = Image.new("L", (2400, 1600), 0)
         for y in range(200, 400):
             for x in range(200, 400):
                 mask_img.putpixel((x, y), 255)
         mask_img.save(layer, format="PNG")
-        copy = self.attachment(session, source)
         content = self.edit(session, copy)["structuredContent"]
         self.assertEqual(content["annotation_applied"], "mask")
         self.assertEqual(Path(content["mask"]).resolve(), layer.resolve())
         self.assertEqual(content["original_restored"][0]["width"], 2400)
+        self.assertIn("hard_mask_exact_attachment", content["original_restored"][0]["notes"])
         self.assertNotIn("annotation_waiting_not_matched", content)
+
+    def test_visual_original_swap_cannot_authorize_a_historical_mask(self) -> None:
+        session = self.session()
+        source = photo((640, 480), seed=12)
+        stored = self.store_original(session, source)
+        copy = self.attachment(session, source)
+        session.add_layer("mask", source.size, binding=binding_of(stored / "original.png"))
+        content = self.edit(session, copy)["structuredContent"]
+        self.assertNotIn("annotation_applied", content)
+        self.assertTrue(content["annotation_waiting_not_matched"])
+
+    def test_byte_identical_attachment_is_not_replaced_by_a_similar_original(self) -> None:
+        session = self.session()
+        source = photo((128, 96), seed=13)
+        stored = self.store_original(session, source)
+        source.putpixel((5, 5), (1, 2, 3))
+        older = self.store_original(session, source)
+        session.add_layer("mask", source.size, binding=binding_of(older / "original.png"))
+        path = session.data_home / "attachments" / "v1" / "objects" / stored.name[:2] / stored.name
+        path.parent.mkdir(parents=True)
+        path.write_bytes((stored / "original.png").read_bytes())
+        content = self.edit(session, path)["structuredContent"]
+        self.assertNotIn("annotation_applied", content)
+        self.assertNotIn("original_restored", content)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 from datetime import datetime, timezone
+import hashlib
 from io import BytesIO
 import json
 import math
@@ -469,8 +470,15 @@ def _prepare_hard_mask_parts(
         raise ValueError(f"--mask exceeds the {HARD_MASK_MAX_BYTES}-byte limit.")
     if not mask_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
         raise ValueError("Hard mask (--mask) must be a lossless PNG image (image/png).")
+    # Verify the same input bytes we send, not a prior read during sidebar lookup.
+    expected_mask = os.environ.get("FMAGE_MASK_SHA256")
+    if expected_mask and expected_mask != hashlib.sha256(mask_bytes).hexdigest():
+        raise ValueError("The saved hard mask has changed. Save the selection again.")
 
     base_bytes, base_mime = load_reference_bytes(base_reference, timeout)
+    expected_base = os.environ.get("FMAGE_MASK_BASE_SHA256")
+    if expected_base and expected_base != hashlib.sha256(base_bytes).hexdigest():
+        raise ValueError("Hard mask no longer matches Image 1. Save the mask again on the current image.")
     from PIL import Image, ImageOps
 
     with Image.open(BytesIO(base_bytes)) as raw_base, Image.open(BytesIO(mask_bytes)) as raw_mask:
@@ -483,7 +491,7 @@ def _prepare_hard_mask_parts(
         if max(base_w, base_h) / min(base_w, base_h) > HARD_MASK_MAX_ASPECT_RATIO:
             raise ValueError("Hard mask editing supports base image aspect ratios up to 8:1.")
         mask_w, mask_h = raw_mask.size
-        if not layer_fits_image((mask_w, mask_h), (base_w, base_h)):
+        if not layer_fits_image((mask_w, mask_h), (base_w, base_h)) or (expected_base and raw_mask.size != base_img.size):
             raise ValueError(
                 f"Hard mask is {mask_w}x{mask_h} but EXIF-oriented base image is {base_w}x{base_h}; "
                 "mask must match base image dimensions."

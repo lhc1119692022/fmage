@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -117,13 +118,34 @@ test('an unknown mode or missing canvas is refused', async t => {
   await assert.rejects(api.save({ mode: 'markup', layer: dataUrl() }), /width and height/);
 });
 
-test('mask mode saves and reads as a binary hard mask entry', async t => {
-  const { api } = await fixture(t);
-  const saved = await api.save({ ...base(), mode: 'mask' });
+test('mask mode verifies the binding before replacing an existing save', async t => {
+  const { root, temp } = await fixture(t);
+  const api = createAnnotationApi(root, { temp, attachmentDigest: async hash => hash === SHA_A ? SHA_B : null });
+  const request = { ...base(), mode: 'mask', upload: 'blob:x/mask', attachmentSha256: SHA_A };
+  await assert.rejects(api.save(request), /requires the SHA-256/);
+  const saved = await api.save({ ...request, sha256: SHA_A });
   assert.equal(saved.mode, 'mask');
+  await assert.rejects(api.save({ ...request, sha256: SHA_B }), error => error.status === 409);
   const read = await api.read({ id: saved.id });
   assert.equal(read.mode, 'mask');
+  assert.equal(read.sha256, SHA_A);
+  assert.equal(read.attachmentSha256, SHA_B);
+  assert.equal(read.maskSha256, createHash('sha256').update(pngBytes()).digest('hex'));
   assert.equal(read.layer, saved.layer);
+});
+
+test('a new upload can retire a historical mask without any in-memory save list', async t => {
+  const { api } = await fixture(t);
+  const save = upload => api.save({ ...base(), mode: 'mask', upload, sha256: SHA_A });
+  const first = await save('blob:x/1');
+  const latest = await save('blob:x/1');
+  await assert.rejects(api.read({ id: first.id }), error => error.status === 404);
+  const release = upload => api.release({ masksOnly: true, sha256: SHA_A, keep: [upload] });
+  assert.equal((await release('blob:x/1')).released, 0);
+  assert.equal((await release('blob:x/2')).released, 1);
+  await assert.rejects(api.read({ id: latest.id }), error => error.status === 404);
+  await api.save({ ...base(), sha256: SHA_A });
+  assert.equal((await release('blob:x/3')).released, 0);
 });
 
 test('empty comment text is refused before anything is written', async t => {

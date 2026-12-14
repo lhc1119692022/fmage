@@ -139,7 +139,13 @@ def payload(*, npm_version: str | None = None) -> dict[str, bytes]:
         "exports": {".": "./index.mjs", "./client": "./client.js", "./package.json": "./package.json"},
         # dsh.client publishes the settings page into the Desktop/Web client module graph.
         "dsh": {"bundle": {"patch": "./cordis.patch.yml"}, "client": {"platform": "web"}},
-        "peerDependencies": {"@deepseek-ai/dsh-skill": DEEPSEEK_PEER_VERSIONS, "@deepseek-ai/dsh-mcp-client": DEEPSEEK_PEER_VERSIONS, "@deepseek-ai/cordis": "~4.0.4"},
+        "peerDependencies": {
+            "@deepseek-ai/dsh-skill": DEEPSEEK_PEER_VERSIONS,
+            "@deepseek-ai/dsh-mcp-client": DEEPSEEK_PEER_VERSIONS,
+            "@deepseek-ai/dsh-attachment-local": DEEPSEEK_PEER_VERSIONS,
+            "@deepseek-ai/cordis": "~4.0.4",
+        },
+        "peerDependenciesMeta": {"@deepseek-ai/dsh-attachment-local": {"optional": True}},
     }
     files["cordis.patch.yml"] = (ROOT / 'cordis.patch.yml').read_bytes()
     for name in ("index.mjs", "runtime-receipt.mjs", "config-api.mjs", "annotation-api.mjs", "originals-api.mjs", "client.js"):

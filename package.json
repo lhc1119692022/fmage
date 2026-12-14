@@ -1,6 +1,6 @@
 {
   "name": "dsh-fmage",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "Fmage image generation, editing and provider settings for DeepSeek Harness Desktop.",
   "type": "module",
@@ -22,8 +22,10 @@
   "peerDependencies": {
     "@deepseek-ai/dsh-skill": ">=0.2.0-rc.2",
     "@deepseek-ai/dsh-mcp-client": ">=0.2.0-rc.2",
+    "@deepseek-ai/dsh-attachment-local": ">=0.2.0-rc.2",
     "@deepseek-ai/cordis": "^4.0.4"
   },
+  "peerDependenciesMeta": { "@deepseek-ai/dsh-attachment-local": { "optional": true } },
   "files": [
     "cordis.patch.yml", "locale/*.json", "assets/fmage-icon.svg",
     "adapters/deepseek/*.mjs", "adapters/deepseek/client.js", "adapters/deepseek/skills.json", "adapters/deepseek/skill-text", "adapters/deepseek/skill-annotations/*.md",
